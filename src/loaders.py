@@ -32,6 +32,7 @@ ROOT = os.path.join(os.environ.get("SCRATCH", "."), "M2-ALIGN")
 DATA_DIR = os.path.join(ROOT, "data")
 TRAIN_LANGS = ["bn", "ru", "de", "zh", "pt", "id", "ko", "jv", "mn", "si", "ga"]
 STAGE_LANGS = {1: TRAIN_LANGS, 2: TRAIN_LANGS, 3: TRAIN_LANGS + ["en"]}
+REPLAY_LANGS = ["bn", "de", "ru", "zh"]
 VAL_FRACTION = 0.05
 MAX_VAL_ROWS = 3000
 NUM_WORKERS = 4
@@ -146,15 +147,15 @@ def stage_rows(stage: int) -> list[dict]:
 
 
 def replay_rows(translation_replay: bool) -> list[dict]:
-    """Math replay in every trained language plus English. Translation replay only when asked.
+    """Math replay in REPLAY_LANGS plus English. Translation replay in REPLAY_LANGS, only when asked.
 
     launch.py turns translation replay off when Stage 1 is not in the run.
     """
     rows = []
-    for lang in TRAIN_LANGS + ["en"]:
+    for lang in REPLAY_LANGS + ["en"]:
         rows.extend(read_jsonl(os.path.join(DATA_DIR, "replay", f"math_{lang}.jsonl")))
     if translation_replay:
-        for lang in TRAIN_LANGS:
+        for lang in REPLAY_LANGS:
             rows.extend(read_jsonl(os.path.join(DATA_DIR, "replay", f"translation_{lang}.jsonl")))
     return rows
 

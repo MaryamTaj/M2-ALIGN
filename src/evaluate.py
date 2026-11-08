@@ -30,7 +30,7 @@ from transformers import AutoModelForSeq2SeqLM, NllbTokenizer
 from src.backbones import HF_CACHE, LLMInputs, load_backbone
 from src.encoders import NLLB_TAGS
 from src.loaders import (
-    DATA_DIR, VQA_SYSTEM, load_image, math_messages, read_jsonl, vqa_messages, write_jsonl,
+    DATA_DIR, MATH_SYSTEM, VQA_SYSTEM, load_image, read_jsonl, vqa_messages, write_jsonl,
 )
 from src.model import MappedVLM
 
@@ -67,19 +67,39 @@ def cvqa_mcq_prompt(question: str, choices: list[str]) -> str:
     return f"Question: {question}\n{options}\nAnswer with the option's letter from the given choices directly."
 
 
+def math_eval_prompt(question: str) -> str:
+    """Asks every approach for the same answer format, so the score measures arithmetic, not format.
+
+    Without the last sentence, only the mapping answers "The answer is: N"
+    (MetaMathQA replay taught it that), while the frozen backbone answers in
+    the question's language. Training replay keeps loaders.math_prompt,
+    without this sentence, as a1 did.
+    """
+    return f"{question}\n\nLet's think step by step, then give the final result as \"The answer is: <number>\"."
+
+
 # Marking
 def normalize_answer(text: str) -> str:
     text = re.sub(r"[^\w\s]", "", text.lower().strip())
     return re.sub(r"\s+", " ", text).strip()
 
 
+NUMBER = r"-?\d[\d,]*(?:\.\d+)?"  # starts with a digit, so a lone comma is not a number
+
+
 def extract_math_answer(text: str) -> str | None:
-    """The number after "The answer is", else after "####", else the last number in the text."""
-    for pattern in (r"(?:the\s+)?answer\s+is[:\s]+(-?[\d,]+(?:\.\d+)?)", r"####\s*(-?[\d,]+(?:\.\d+)?)"):
-        m = re.search(pattern, text, re.IGNORECASE)
-        if m:
-            return m.group(1).replace(",", "")
-    numbers = re.findall(r"-?[\d,]+(?:\.\d+)?", text)
+    """The number after the last "The answer is", else after "####", else the last number in the text.
+
+    The last "The answer is" wins, because a chain of thought often states
+    an answer and then corrects it.
+    """
+    answers = re.findall(rf"(?:the\s+)?answer\s+is[:\s]+({NUMBER})", text, re.IGNORECASE)
+    if answers:
+        return answers[-1].replace(",", "")
+    m = re.search(rf"####\s*({NUMBER})", text)
+    if m:
+        return m.group(1).replace(",", "")
+    numbers = re.findall(NUMBER, text)
     return numbers[-1].replace(",", "") if numbers else None
 
 
@@ -163,7 +183,7 @@ class Math(Benchmark):
         self.data = data
 
     def score(self, predictor, row):
-        pred = predictor.answer(row, math_messages(row["question"]), MATH_MAX_NEW_TOKENS)
+        pred = predictor.answer(row, chat(MATH_SYSTEM, math_eval_prompt(row["question"])), MATH_MAX_NEW_TOKENS)
         return {"pred": pred, "extracted": extract_math_answer(pred), "correct": math_correct(pred, row["answer"])}
 
 
