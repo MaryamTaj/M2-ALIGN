@@ -34,6 +34,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUNS_DIR = os.path.join(os.environ.get("SCRATCH", "."), "M2-ALIGN", "runs")
 SEED = 42
 ACCOUNT = "def-annielee"
+MAIL_USER = "maryam.taj@mail.utoronto.ca"
 
 APPROACHES = ["direct", "translate-then-test", "mapping"]
 ENCODER_NAMES = ["nllb-600m", "nllb-3.3b", "mt5-large", "mt5-xl"]
@@ -176,6 +177,7 @@ def sbatch(args, job: str, command: list[str], resources: dict, after: str) -> s
     name = f"{os.path.basename(run_dir(args))}_{job}"
     sbatch_args = [
         "sbatch", "--parsable", f"--account={ACCOUNT}", f"--job-name={name}", f"--chdir={REPO}",
+        "--mail-type=END,FAIL", f"--mail-user={MAIL_USER}",
         f"--output={os.path.join(run_dir(args), 'logs', job + '_%j.log')}",
         f"--gres=gpu:{resources['gpus']}", f"--cpus-per-task={resources['cpus']}",
         f"--mem={resources['mem']}", f"--time={resources['time']}",
