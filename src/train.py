@@ -40,6 +40,8 @@ def main() -> None:
     parser.add_argument("--stage", type=int, required=True, choices=[1, 2, 3])
     parser.add_argument("--load-from", default="", help="Mapping checkpoint to start from. Empty: start fresh.")
     parser.add_argument("--save-to", required=True, help="Where to save the best mapping checkpoint (.pt).")
+    parser.add_argument("--cg50", action="store_true", help="Use cultural replacement in stage 3.")
+    parser.add_argument("--no-replay", action="store_true", help="Disable all stage-3 replay for the plain and CG50 comparison.")
     parser.add_argument("--translation-replay", action="store_true")
     parser.add_argument("--seed", type=int, default=SEED)
     parser.add_argument("--max-steps", type=int, default=0, help="Smoke test: stop each epoch after this many updates.")
@@ -61,9 +63,9 @@ def train(args) -> None:
         model.backbone.model.config.use_cache = False
 
     batch_size = BATCH_SIZE[args.stage]
-    train_loader, val_loader = make_train_loaders(args.stage, model, batch_size, args.seed, rank, world_size)
+    train_loader, val_loader = make_train_loaders(args.stage, model, batch_size, args.seed, rank, world_size, cg50=args.cg50)
     replay = None
-    if args.stage == REPLAY_STAGE:
+    if args.stage == REPLAY_STAGE and not args.no_replay:
         replay = replay_batches(make_replay_loader(model, args.translation_replay, batch_size))
     optimizer = torch.optim.AdamW(model.mapping.parameters(), lr=LEARNING_RATE)
     run = init_wandb(args) if rank == 0 else None

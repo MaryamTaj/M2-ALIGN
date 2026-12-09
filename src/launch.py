@@ -59,6 +59,8 @@ def main() -> None:
     submit_parser.add_argument("--approach", required=True, choices=APPROACHES)
     submit_parser.add_argument("--backbone", required=True, choices=BACKBONE_NAMES)
     submit_parser.add_argument("--encoder", default="", help="mapping only.")
+    submit_parser.add_argument("--no-replay", action="store_true", help="Disable all stage-3 replay.")
+    submit_parser.add_argument("--cg50", action="store_true", help="Use six mixed cultural donor files in stage 3.")
     submit_parser.add_argument("--stages", default="", help="mapping only, e.g. 1,2,3 or 2,3.")
     submit_parser.add_argument("--benchmarks", required=True, help="Comma-separated, e.g. xgqa,cvqa,cvqa_mcq.")
     submit_parser.add_argument("--seed", type=int, default=SEED)
@@ -87,6 +89,10 @@ def check_run(args) -> str:
         return f"unknown benchmarks {unknown}; choose from {BENCHMARK_NAMES}"
     if not args.benchmarks:
         return "--benchmarks is empty"
+    if args.no_replay and (args.approach != "mapping" or 3 not in args.stages):
+        return "--no-replay requires mapping with stage 3"
+    if args.cg50 and (args.approach != "mapping" or 3 not in args.stages):
+        return "--cg50 requires mapping with stage 3"
     if args.approach != "mapping":
         if args.encoder or args.stages or args.eval_only:
             return f"--approach {args.approach} trains nothing, so it takes no --encoder, --stages or --eval-only"
@@ -110,7 +116,7 @@ def run_dir(args) -> str:
     else:
         # Greedy decoding with a frozen backbone does not depend on the seed.
         name = f"{args.approach}_{args.backbone}"
-    return os.path.join(RUNS_DIR, name)
+    return os.path.join(RUNS_DIR, name + ("_cg50" if args.cg50 else "") + ("_no_replay" if args.no_replay else ""))
 
 
 def checkpoint_path(args, stage: int) -> str:
@@ -131,7 +137,7 @@ def submit(args) -> None:
         sys.exit("These already exist. Pass --overwrite to replace them:\n  " + "\n  ".join(existing))
     if not args.dry_run:
         os.makedirs(os.path.join(folder, "logs"), exist_ok=True)
-        settings = {k: getattr(args, k) for k in ("approach", "backbone", "encoder", "stages", "seed")}
+        settings = {k: getattr(args, k) for k in ("approach", "backbone", "encoder", "stages", "seed", "cg50", "no_replay")}
         with open(os.path.join(folder, "run.json"), "w") as f:
             json.dump(settings, f, indent=2)
 
@@ -149,12 +155,16 @@ def train_command(args, stage: int) -> list[str]:
         "-m", "src.train", "--backbone", args.backbone, "--encoder", args.encoder, "--stage", str(stage),
         "--save-to", checkpoint_path(args, stage), "--seed", str(args.seed),
     ]
+    if stage == 3 and args.cg50:
+        command.append("--cg50")
     # Every stage after the first starts from the stage before it.
     if stage != args.stages[0]:
         previous = args.stages[args.stages.index(stage) - 1]
         command += ["--load-from", checkpoint_path(args, previous)]
     # w/o Stage 1 also drops translation replay. Math replay is always on.
-    if 1 in args.stages:
+    if args.no_replay and stage == 3:
+        command.append("--no-replay")
+    elif 1 in args.stages:
         command.append("--translation-replay")
     gpus = RESOURCES[stage]["gpus"]
     launcher = ["torchrun", "--standalone", f"--nproc-per-node={gpus}"] if gpus > 1 else ["python"]

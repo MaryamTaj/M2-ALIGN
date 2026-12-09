@@ -24,6 +24,8 @@ import os
 import random
 from functools import partial
 
+from src.cultural import DONORS
+
 import torch
 from PIL import Image
 from torch.utils.data import DataLoader
@@ -137,11 +139,12 @@ def collate(rows: list[dict], model) -> dict:
 
 
 # Loaders
-def stage_rows(stage: int) -> list[dict]:
+def stage_rows(stage: int, cg50: bool = False) -> list[dict]:
     """All rows for one training stage, from data/stage{N}/{lang}.jsonl."""
     rows = []
     for lang in STAGE_LANGS[stage]:
-        rows.extend(read_jsonl(os.path.join(DATA_DIR, f"stage{stage}", f"{lang}.jsonl")))
+        folder = "stage3_cg50" if stage == 3 and cg50 and lang in DONORS else f"stage{stage}"
+        rows.extend(read_jsonl(os.path.join(DATA_DIR, folder, f"{lang}.jsonl")))
     return rows
 
 
@@ -168,7 +171,7 @@ def make_loader(rows: list[dict], model, batch_size: int, shuffle: bool, drop_la
 
 
 def make_train_loaders(
-    stage: int, model, batch_size: int, seed: int, rank: int = 0, world_size: int = 1,
+    stage: int, model, batch_size: int, seed: int, rank: int = 0, world_size: int = 1, cg50: bool = False,
 ) -> tuple[DataLoader, DataLoader]:
     """The train and validation loaders for one stage. The split depends only on the seed.
 
@@ -176,7 +179,7 @@ def make_train_loaders(
     training slice has the same length, so all GPUs run the same number
     of batches and stay in step.
     """
-    rows = stage_rows(stage)
+    rows = stage_rows(stage, cg50)
     random.Random(seed).shuffle(rows)
     n_val = min(int(len(rows) * VAL_FRACTION), MAX_VAL_ROWS)
     val_rows, train_rows = rows[:n_val], rows[n_val:]

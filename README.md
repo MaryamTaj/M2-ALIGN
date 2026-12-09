@@ -292,3 +292,22 @@ sbatch --export=BENCHMARK=worldcuisines_task2,LANG=ko Baseline/job-scripts/evalu
 sbatch --export=BENCHMARK=worldcuisines_task2,LANG=jv Baseline/job-scripts/evaluate.sh
 sbatch --export=BENCHMARK=worldcuisines_task2,LANG=si Baseline/job-scripts/evaluate.sh
 
+
+## Cultural supervision in stage 3
+
+After building the ordinary stage-3 files, run the builder on a node with Hugging Face access.
+
+```bash
+python -m data.build_culturalground
+```
+
+For each of bn, zh, id, pt, ru and ko this writes 15,000 CulturalGround rows with English answers and 15,000 translated GQA rows under `data/stage3_cg50` in the scratch dataset. The trainer reads the regular stage-3 files for the other languages. To preview the cultural run:
+
+```bash
+python -m src.launch submit --approach mapping --backbone qwen-8b --encoder nllb-600m \
+  --stages 1,2,3 --benchmarks xgqa --cg50 --no-replay --dry-run
+```
+
+Omit `--cg50` for the plain control. Use the same replay setting in both arms. For seeds that share a stage-2 checkpoint, pass that checkpoint to `src.train --stage 3 --load-from` for every seed and use a distinct `--save-to` for each. Historical panels used `VISUAL_PIXELS=65536` for xGQA and `602112` for CVQA. Set the appropriate value per evaluation and verify identical panel IDs before comparing trainer versions.
+
+For paired accuracy use `analysis/arch_compare.py` with `--arm 'ctrl=/path/to/control/{L}.jsonl'`, an analogous cultural arm and `--full-only` for each. For xGQA supply `--image-map` pointing to one complete language result file. For the CVQA overlap audit, pass all six mixed files to `analysis/cg_entity_overlap.py` with repeated `--training` flags and each scored panel via `--panel LANG=PATH`. Its `--emit-labels` output feeds the paired analysis via `--subset-labels`. Use `analysis/cg_seed_spread.py` to summarize the paired seed reports.
