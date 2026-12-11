@@ -124,6 +124,56 @@ def load_cvqa(langs: list[str]) -> dict[str, list[dict]]:
     return rows
 
 
+# Reference sets: the exact test data the comparison papers report on.
+# Used to check that Pangea, Aya Vision and VFA reproduce their published
+# numbers. Both keep the dataset's row order (lmms-eval's --limit takes the
+# first N rows) and the original image bytes (no re-encoding).
+
+def save_image_bytes(image: dict, path: str) -> None:
+    """Write an undecoded datasets Image ({"bytes": ..., "path": ...}) as it is stored."""
+    target = os.path.join(ROOT, path)
+    if not os.path.exists(target):
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(target, "wb") as f:
+            f.write(image["bytes"])
+
+
+def load_xgqa_pangeabench(langs: list[str]) -> dict[str, list[dict]]:
+    """PangeaBench's xGQA: a clone of xGQA's few_shot-test split, 9,666 questions per language."""
+    from datasets import Image, load_dataset
+
+    rows = {}
+    for lang in langs:
+        ds = load_dataset("neulab/PangeaBench-xgqa", split=lang).cast_column("image", Image(decode=False))
+        rows[lang] = []
+        for i, r in enumerate(ds):
+            path = f"data/images/pangeabench_xgqa/{r['image_id']}.jpg"
+            save_image_bytes(r["image"], path)
+            rows[lang].append({"id": f"{lang}-{i}", "lang": lang, "question": r["question"], "image": path, "answer": r["answer"]})
+    return rows
+
+
+def load_cvqa_full(langs: list[str]) -> dict[str, list[dict]]:
+    """All of CVQA's test rows for our languages, with native and English questions and options."""
+    from datasets import Image, load_dataset
+
+    ds = load_dataset("afaji/cvqa", split="test").cast_column("image", Image(decode=False))
+    rows = {lang: [] for lang in langs}
+    for r in ds:
+        lang = next((l for l in langs if CVQA_SUBSETS[l] in str(r["Subset"]).lower()), None)
+        if lang is None or r["image"] is None:
+            continue
+        path = f"data/images/cvqa_full/{r['ID']}.jpg"
+        save_image_bytes(r["image"], path)
+        rows[lang].append({
+            "id": str(r["ID"]), "lang": lang, "subset": r["Subset"], "image": path,
+            "question": r["Question"], "choices": list(r["Options"]),
+            "question_en": r["Translated Question"], "choices_en": list(r["Translated Options"]),
+            "answer_index": int(r["Label"]), "category": r["Category"],
+        })
+    return rows
+
+
 # WorldCuisines
 
 def load_worldcuisines(task: str, langs: list[str]) -> dict[str, list[dict]]:
@@ -231,6 +281,10 @@ def build(benchmark: str, langs: list[str], overwrite: bool) -> None:
         rows = {lang: load_xgqa(lang) for lang in todo}
     elif benchmark == "cvqa":
         rows = load_cvqa(todo)
+    elif benchmark == "xgqa_pangeabench":
+        rows = load_xgqa_pangeabench(todo)
+    elif benchmark == "cvqa_full":
+        rows = load_cvqa_full(todo)
     elif benchmark.startswith("worldcuisines_"):
         rows = load_worldcuisines(benchmark.removeprefix("worldcuisines_"), todo)
     else:
@@ -241,6 +295,7 @@ def build(benchmark: str, langs: list[str], overwrite: bool) -> None:
 
 BENCHMARK_LANGS = {
     "xgqa": XGQA_LANGS, "cvqa": CVQA_LANGS,
+    "xgqa_pangeabench": XGQA_LANGS, "cvqa_full": CVQA_LANGS,
     "worldcuisines_task1": WORLDCUISINES_LANGS, "worldcuisines_task2": WORLDCUISINES_LANGS,
     "mgsm": MATH_LANGS, "msvamp": MATH_LANGS,
 }
@@ -248,7 +303,7 @@ BENCHMARK_LANGS = {
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build the evaluation data.")
-    parser.add_argument("--benchmarks", default=",".join(BENCHMARK_LANGS))
+    parser.add_argument("--benchmarks", default="xgqa,cvqa,worldcuisines_task1,worldcuisines_task2,mgsm,msvamp")
     parser.add_argument("--overwrite", action="store_true")
     args = parser.parse_args()
     for benchmark in args.benchmarks.split(","):

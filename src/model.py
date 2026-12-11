@@ -60,7 +60,7 @@ class MappedVLM(nn.Module):
 
     A batch is a dict with up to four parts. Each part is a dict of tensors.
     - "source": the source text, from encoder.tokenize. Always present.
-    - "image": pixel_values and image_grid_thw. Stage 2 only.
+    - "image": pixel_values (plus image_grid_thw for Qwen-style backbones). Stage 2 only.
     - "chat": the chat prompt, from backbone.batch_chats. Stage 3, math
       replay and evaluation. A row with no chat can be all padding.
     - "target": the English answer the backbone should write, as
@@ -85,11 +85,12 @@ class MappedVLM(nn.Module):
 
         parts = [self.backbone.embed_tokens(one_per_row * self.backbone.bos_id)]
         if "image" in batch:
-            parts.append(self.backbone.embed_vision(batch["image"]["pixel_values"], batch["image"]["image_grid_thw"]))
+            parts.append(self.backbone.embed_vision(batch["image"]))
         parts.append(self.backbone.text_part(mapped, source["attention_mask"]))
         parts.append(self.backbone.text_part(self.mapping.end_boundary.expand(n_rows, 1, -1), one_per_row))
         if "chat" in batch:
-            parts.append(self.backbone.merge_vision(batch["chat"]))
+            # The prefix already starts with BOS, so the chat must not repeat it.
+            parts.append(self.backbone.merge_vision(self.backbone.without_bos(batch["chat"])))
         return LLMInputs.cat(parts)
 
     def forward(self, batch: dict) -> torch.Tensor:

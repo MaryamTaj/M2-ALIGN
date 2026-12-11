@@ -29,8 +29,6 @@ BATCH_SIZE = {1: 2, 2: 4, 3: 4}
 GRAD_ACCUM = {1: 3, 2: 8, 3: 8}
 REPLAY_STAGE = 3
 REPLAY_EVERY = 3
-# Replay's 512-token math targets do not fit on a 40 GB A100 without this.
-CHECKPOINT_ACTIVATIONS_STAGES = {3}
 LOG_EVERY = 50
 
 def main() -> None:
@@ -58,7 +56,10 @@ def train(args) -> None:
         # Every GPU must start from the same mapping.
         for p in model.mapping.parameters():
             dist.broadcast(p.data, src=0)
-    if args.stage in CHECKPOINT_ACTIVATIONS_STAGES:
+    # Recompute activations in the backward pass to save memory. Every
+    # backbone needs it in Stage 3 (replay's 512-token math targets);
+    # Gemma 3 also needs it in Stage 2. See backbone.checkpoint_stages.
+    if args.stage in model.backbone.checkpoint_stages:
         model.backbone.model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
         model.backbone.model.config.use_cache = False
 
@@ -68,23 +69,18 @@ def train(args) -> None:
     if args.stage == REPLAY_STAGE and not args.no_replay:
         replay = replay_batches(make_replay_loader(model, args.translation_replay, batch_size))
     optimizer = torch.optim.AdamW(model.mapping.parameters(), lr=LEARNING_RATE)
-    run = init_wandb(args) if rank == 0 else None
 
     best_val, step = float("inf"), 0
     for epoch in range(EPOCHS):
-        step = train_epoch(model, train_loader, replay, optimizer, args, world_size, run, step)
+        step = train_epoch(model, train_loader, replay, optimizer, args, rank, world_size, step)
         val_loss = validate(model, val_loader, world_size, args.max_steps)
         if rank == 0:
             print(f"epoch {epoch} | step {step} | val_loss {val_loss:.4f}", flush=True)
-            if run:
-                run.log({"eval/loss": val_loss}, step=step)
             if val_loss < best_val:
                 best_val = val_loss
                 save_checkpoint(args.save_to, model, val_loss)
                 print(f"saved best checkpoint -> {args.save_to}", flush=True)
 
-    if run:
-        run.finish()
     if world_size > 1:
         dist.destroy_process_group()
 
@@ -124,8 +120,8 @@ def replay_batches(loader):
         yield from loader
 
 
-def train_epoch(model, loader, replay, optimizer, args, world_size, run, step) -> int:
-    """One pass over the training rows. Returns the update count so far."""
+def train_epoch(model, loader, replay, optimizer, args, rank, world_size, step) -> int:
+    """One pass over the training rows. Returns the update count so far. Only rank 0 prints."""
     model.train()
     accum = GRAD_ACCUM[args.stage]
     optimizer.zero_grad(set_to_none=True)
@@ -141,10 +137,8 @@ def train_epoch(model, loader, replay, optimizer, args, world_size, run, step) -
         if (i + 1) % accum == 0:
             update(model, optimizer, world_size)
             step += 1
-            if run:
-                run.log(logs, step=step)
-                if step % LOG_EVERY == 0:
-                    print(f"step {step} | " + " | ".join(f"{k} {v:.4f}" for k, v in logs.items()), flush=True)
+            if rank == 0 and step % LOG_EVERY == 0:
+                print(f"step {step} | " + " | ".join(f"{k} {v:.4f}" for k, v in logs.items()), flush=True)
             if args.max_steps and step % args.max_steps == 0:
                 break
     return step

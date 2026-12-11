@@ -34,11 +34,18 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUNS_DIR = os.path.join(os.environ.get("SCRATCH", "."), "M2-ALIGN", "runs")
 SEED = 42
 ACCOUNT = "def-annielee"
+MAIL_USER = "maryam.taj@mail.utoronto.ca"
 
 APPROACHES = ["direct", "translate-then-test", "mapping"]
 ENCODER_NAMES = ["nllb-600m", "nllb-3.3b", "mt5-large", "mt5-xl"]
-BACKBONE_NAMES = ["qwen-2b", "qwen-8b", "qwen-32b"]
-BENCHMARK_NAMES = ["xgqa", "cvqa", "cvqa_mcq", "worldcuisines_task1", "worldcuisines_task2", "mgsm", "msvamp"]
+BACKBONE_NAMES = ["qwen-2b", "qwen-8b", "qwen-32b", "gemma-12b", "llava-ov-8b"]
+# Comparison models: --approach direct only.
+EVAL_ONLY_BACKBONES = ["pangea-7b", "aya-vision-8b", "llava-ov-8b-vfa"]
+BENCHMARK_NAMES = [
+    "xgqa", "cvqa", "cvqa_mcq", "xgqa_pangea", "cvqa_mcq_pangea",
+    "xgqa_pangeabench", "cvqa_pangeabench_local", "cvqa_pangeabench_en",
+    "worldcuisines_task1", "worldcuisines_task2", "mgsm", "msvamp",
+]
 
 # Slurm resources per training stage. 
 RESOURCES = {
@@ -48,7 +55,7 @@ RESOURCES = {
 }
 EVAL_RESOURCES = {"gpus": 1, "cpus": 8, "mem": "64G", "time": "12:00:00"}
 # xGQA has about 12,600 questions in each of its 7 languages.
-EVAL_TIME = {"xgqa": "1-00:00:00"}
+EVAL_TIME = {"xgqa": "1-00:00:00", "xgqa_pangea": "1-00:00:00", "xgqa_pangeabench": "1-00:00:00"}
 
 
 def main() -> None:
@@ -57,7 +64,7 @@ def main() -> None:
 
     submit_parser = commands.add_parser("submit", help="Submit the training and evaluation jobs for one run.")
     submit_parser.add_argument("--approach", required=True, choices=APPROACHES)
-    submit_parser.add_argument("--backbone", required=True, choices=BACKBONE_NAMES)
+    submit_parser.add_argument("--backbone", required=True, choices=BACKBONE_NAMES + EVAL_ONLY_BACKBONES)
     submit_parser.add_argument("--encoder", default="", help="mapping only.")
     submit_parser.add_argument("--no-replay", action="store_true", help="Disable all stage-3 replay.")
     submit_parser.add_argument("--cg50", action="store_true", help="Use six mixed cultural donor files in stage 3.")
@@ -65,6 +72,9 @@ def main() -> None:
     submit_parser.add_argument("--benchmarks", required=True, help="Comma-separated, e.g. xgqa,cvqa,cvqa_mcq.")
     submit_parser.add_argument("--seed", type=int, default=SEED)
     submit_parser.add_argument("--eval-only", action="store_true", help="mapping only: evaluate checkpoints already trained.")
+    submit_parser.add_argument("--images", choices=["train", "reference"], default="train",
+                               help="direct only: reference evaluates at the image size of the model's own paper.")
+    submit_parser.add_argument("--max-examples", type=int, default=0, help="Score only the first N rows per language.")
     submit_parser.add_argument("--dry-run", action="store_true", help="Print the sbatch commands, submit nothing.")
     submit_parser.add_argument("--overwrite", action="store_true", help="Replace checkpoints or results that already exist.")
 
@@ -89,6 +99,8 @@ def check_run(args) -> str:
         return f"unknown benchmarks {unknown}; choose from {BENCHMARK_NAMES}"
     if not args.benchmarks:
         return "--benchmarks is empty"
+    if args.backbone in EVAL_ONLY_BACKBONES and args.approach != "direct":
+        return f"{args.backbone} is a comparison model: use --approach direct"
     if args.no_replay and (args.approach != "mapping" or 3 not in args.stages):
         return "--no-replay requires mapping with stage 3"
     if args.cg50 and (args.approach != "mapping" or 3 not in args.stages):
@@ -116,7 +128,15 @@ def run_dir(args) -> str:
     else:
         # Greedy decoding with a frozen backbone does not depend on the seed.
         name = f"{args.approach}_{args.backbone}"
-    return os.path.join(RUNS_DIR, name + ("_cg50" if args.cg50 else "") + ("_no_replay" if args.no_replay else ""))
+    if args.cg50:
+        name += "_cg50"
+    if args.no_replay:
+        name += "_no_replay"
+    if args.images == "reference":
+        name += "_refimages"
+    if args.max_examples:
+        name += f"_first{args.max_examples}"
+    return os.path.join(RUNS_DIR, name)
 
 
 def checkpoint_path(args, stage: int) -> str:
@@ -137,7 +157,10 @@ def submit(args) -> None:
         sys.exit("These already exist. Pass --overwrite to replace them:\n  " + "\n  ".join(existing))
     if not args.dry_run:
         os.makedirs(os.path.join(folder, "logs"), exist_ok=True)
-        settings = {k: getattr(args, k) for k in ("approach", "backbone", "encoder", "stages", "seed", "cg50", "no_replay")}
+        settings = {
+            k: getattr(args, k)
+            for k in ("approach", "backbone", "encoder", "stages", "seed", "cg50", "no_replay", "images", "max_examples")
+        }
         with open(os.path.join(folder, "run.json"), "w") as f:
             json.dump(settings, f, indent=2)
 
@@ -178,6 +201,10 @@ def eval_command(args, benchmark: str) -> list[str]:
     ]
     if args.approach == "mapping":
         command += ["--encoder", args.encoder, "--checkpoint", checkpoint_path(args, args.stages[-1])]
+    if args.images != "train":
+        command += ["--images", args.images]
+    if args.max_examples:
+        command += ["--max-examples", str(args.max_examples)]
     return command
 
 
@@ -186,6 +213,7 @@ def sbatch(args, job: str, command: list[str], resources: dict, after: str) -> s
     name = f"{os.path.basename(run_dir(args))}_{job}"
     sbatch_args = [
         "sbatch", "--parsable", f"--account={ACCOUNT}", f"--job-name={name}", f"--chdir={REPO}",
+        "--mail-type=END,FAIL", f"--mail-user={MAIL_USER}",
         f"--output={os.path.join(run_dir(args), 'logs', job + '_%j.log')}",
         f"--gres=gpu:{resources['gpus']}", f"--cpus-per-task={resources['cpus']}",
         f"--mem={resources['mem']}", f"--time={resources['time']}",
