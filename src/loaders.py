@@ -84,15 +84,17 @@ def load_image(path: str) -> Image.Image:
 
 
 # Batches
-def tokenize_targets(tokenizer, texts: list[str], max_len: int) -> dict[str, torch.Tensor]:
-    """Tokenize English targets, end each with EOS, and pad on the right.
+def tokenize_targets(backbone, texts: list[str], max_len: int) -> dict[str, torch.Tensor]:
+    """Tokenize English targets, end each with the backbone's end-of-reply token, and pad on the right.
 
-    EOS is added by hand. The Qwen tokenizer adds no special tokens to
-    plain text, and without EOS the backbone never learns to stop.
+    The end token is added by hand, because the tokenizer is told to add
+    no special tokens (Gemma's would add BOS). Without it the backbone
+    never learns to stop. It is <|im_end|> for Qwen and <end_of_turn> for Gemma.
     """
+    tokenizer = backbone.tokenizer
     ids = [
         tokenizer(t, add_special_tokens=False, truncation=True, max_length=max_len - 1)["input_ids"]
-        + [tokenizer.eos_token_id]
+        + [backbone.end_id]
         for t in texts
     ]
     longest = max(len(x) for x in ids)
@@ -127,7 +129,7 @@ def collate(rows: list[dict], model) -> dict:
             [r["source"] for r in rows], [r["lang"] for r in rows], max(MAX_SOURCE_LEN[t] for t in tasks),
         ),
         "target": tokenize_targets(
-            backbone.tokenizer, [r["target"] for r in rows], max(MAX_TARGET_LEN[t] for t in tasks),
+            backbone, [r["target"] for r in rows], max(MAX_TARGET_LEN[t] for t in tasks),
         ),
     }
     if "caption" in tasks:

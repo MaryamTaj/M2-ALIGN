@@ -29,8 +29,6 @@ BATCH_SIZE = {1: 2, 2: 4, 3: 4}
 GRAD_ACCUM = {1: 3, 2: 8, 3: 8}
 REPLAY_STAGE = 3
 REPLAY_EVERY = 3
-# Replay's 512-token math targets do not fit on a 40 GB A100 without this.
-CHECKPOINT_ACTIVATIONS_STAGES = {3}
 LOG_EVERY = 50
 
 def main() -> None:
@@ -56,7 +54,10 @@ def train(args) -> None:
         # Every GPU must start from the same mapping.
         for p in model.mapping.parameters():
             dist.broadcast(p.data, src=0)
-    if args.stage in CHECKPOINT_ACTIVATIONS_STAGES:
+    # Recompute activations in the backward pass to save memory. Every
+    # backbone needs it in Stage 3 (replay's 512-token math targets);
+    # Gemma 3 also needs it in Stage 2. See backbone.checkpoint_stages.
+    if args.stage in model.backbone.checkpoint_stages:
         model.backbone.model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
         model.backbone.model.config.use_cache = False
 

@@ -21,7 +21,9 @@ import argparse
 import functools
 import json
 import os
+import random
 import re
+from difflib import SequenceMatcher
 
 import torch
 from tqdm import tqdm
@@ -67,6 +69,19 @@ def cvqa_mcq_prompt(question: str, choices: list[str]) -> str:
     return f"Question: {question}\n{options}\nAnswer with the option's letter from the given choices directly."
 
 
+#   PangeaBench protocol: Pangea's lmms-eval tasks (github.com/neulab/Pangea,
+#   evaluation/lmms-eval/lmms_eval/tasks/{xgqa,cvqa}), which VFA also uses.
+#   Only the user message is sent, so each model's chat template adds its own
+#   default system prompt, as lmms-eval does.
+def pangea_xgqa_prompt(question: str) -> str:
+    return f"{question.strip()} Answer the question using a single word or phrase in English."
+
+
+def pangea_cvqa_prompt(question: str, choices: list[str]) -> str:
+    options = "\n".join(f"{OPTION_LETTERS[i]}. {c}" for i, c in enumerate(choices))
+    return f"Question: {question} \n\n Options: {options} \n\n Answer with the option's letter from the given choices directly."
+
+
 def math_eval_prompt(question: str) -> str:
     """Asks every approach for the same answer format, so the score measures arithmetic, not format.
 
@@ -101,6 +116,28 @@ def extract_math_answer(text: str) -> str | None:
         return m.group(1).replace(",", "")
     numbers = re.findall(NUMBER, text)
     return numbers[-1].replace(",", "") if numbers else None
+
+
+def parse_option_letter(response: str, choices: list[str], seed: str) -> tuple[str, str]:
+    """Pangea's parse_multi_choice_response. Returns the letter and which rule found it.
+
+    The rules, in order: a letter followed by ")", ".", ":" or a space;
+    then any A-D anywhere; then the option whose text is over 70% similar
+    to the response. If all fail, Pangea picks a random letter. Here that
+    pick is seeded by the question id, so reruns give the same score.
+    """
+    response = response.strip()
+    match = re.search(r"\(?([A-D])[).:\s]", response, re.IGNORECASE)
+    if match:
+        return match.group(1).upper(), "letter"
+    match = re.search(r"[ABCD]", response, re.IGNORECASE)
+    if match:
+        return match.group(0).upper(), "any_letter"
+    ratios = [SequenceMatcher(None, response, c.strip()).ratio() for c in choices]
+    best = max(range(len(choices)), key=ratios.__getitem__)
+    if ratios[best] > 0.7:
+        return OPTION_LETTERS[best], "option_text"
+    return random.Random(seed).choice("ABCD"), "random"
 
 
 def math_correct(pred: str, target: str) -> bool:
@@ -163,6 +200,48 @@ class CVQAClosed(Benchmark):
         }
 
 
+class XGQAPangea(Benchmark):
+    """PangeaBench xGQA: correct if the gold answer appears anywhere in the output, ignoring case.
+
+    data="xgqa" is our split; data="xgqa_pangeabench" is the split Pangea and VFA report on.
+    """
+
+    langs = XGQA_LANGS
+
+    def __init__(self, data: str) -> None:
+        self.data = data
+
+    def score(self, predictor, row):
+        messages = [{"role": "user", "content": pangea_xgqa_prompt(row["question"])}]
+        pred = predictor.answer(row, messages, VQA_MAX_NEW_TOKENS)
+        return {"pred": pred, "correct": row["answer"].strip().lower() in pred.strip().lower()}
+
+
+class CVQAPangea(Benchmark):
+    """PangeaBench CVQA: options in the prompt, the model writes up to 16 tokens, and the letter is parsed out.
+
+    data="cvqa" is our set (native question, English options). data="cvqa_full"
+    has both versions: english=False shows the native question and options
+    (Pangea's "local" table), english=True the English ones (its "English" table).
+    """
+
+    langs = CVQA_LANGS
+
+    def __init__(self, data: str, english: bool = False) -> None:
+        self.data, self.english = data, english
+
+    def score(self, predictor, row):
+        question, choices = (row["question_en"], row["choices_en"]) if self.english else (row["question"], row["choices"])
+        messages = [{"role": "user", "content": pangea_cvqa_prompt(question, choices)}]
+        output = predictor.answer(row, messages, VQA_MAX_NEW_TOKENS)
+        letter, rule = parse_option_letter(output, choices, seed=str(row["id"]))
+        best = OPTION_LETTERS.index(letter)
+        return {
+            "output": output, "pred": choices[best] if best < len(choices) else letter,
+            "pred_letter": letter, "parsed_by": rule, "correct": best == row["answer_index"],
+        }
+
+
 class WorldCuisines(Benchmark):
     """Correct if any accepted answer appears in the output, ignoring case, as in the WorldCuisines paper."""
 
@@ -191,6 +270,13 @@ BENCHMARKS = {
     "xgqa": XGQA(),
     "cvqa": CVQAOpen(),
     "cvqa_mcq": CVQAClosed(),
+    # PangeaBench prompts and scoring on our data (for the comparable reference rows)...
+    "xgqa_pangea": XGQAPangea("xgqa"),
+    "cvqa_mcq_pangea": CVQAPangea("cvqa"),
+    # ...and on the papers' own data (to reproduce their published numbers).
+    "xgqa_pangeabench": XGQAPangea("xgqa_pangeabench"),
+    "cvqa_pangeabench_local": CVQAPangea("cvqa_full", english=False),
+    "cvqa_pangeabench_en": CVQAPangea("cvqa_full", english=True),
     "worldcuisines_task1": WorldCuisines("task1"),
     "worldcuisines_task2": WorldCuisines("task2"),
     "mgsm": Math("mgsm"),
@@ -329,7 +415,11 @@ def main() -> None:
     parser.add_argument("--checkpoint", default="", help="mapping only: the trained mapping (.pt).")
     parser.add_argument("--benchmark", required=True, choices=list(BENCHMARKS))
     parser.add_argument("--results", required=True, help="Folder for the per-language records and summary.json.")
-    parser.add_argument("--max-examples", type=int, default=0, help="Smoke test: score only this many rows per language.")
+    parser.add_argument("--max-examples", type=int, default=0, help="Score only the first N rows per language (VFA used 1000).")
+    parser.add_argument(
+        "--images", choices=["train", "reference"], default="train",
+        help="train: the size our mapping trains with. reference: the size the model's paper evaluated with.",
+    )
     args = parser.parse_args()
     if args.approach == "mapping" and not (args.encoder and args.checkpoint):
         parser.error("--approach mapping needs --encoder and --checkpoint")
@@ -356,6 +446,9 @@ def evaluate(args) -> None:
     torch.cuda.empty_cache()
 
     predictor = load_predictor(args)
+    if args.images == "reference":
+        predictor.backbone.image_kwargs = predictor.backbone.reference_image_kwargs
+    print(f"image processing: {args.images} {predictor.backbone.image_kwargs or '(processor defaults)'}", flush=True)
     summary = {}
     for lang, rows in rows_by_lang.items():
         records = [{**row, **benchmark.score(predictor, row)} for row in tqdm(rows, desc=f"{args.benchmark}/{lang}")]
