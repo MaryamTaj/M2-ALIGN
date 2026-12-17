@@ -409,7 +409,12 @@ class Qwen3VLBackbone(VLMBackbone):
         """
         out = self.model.model.get_image_features(pixel_values, image_grid, return_dict=True)
         features = torch.cat(out.pooler_output, dim=0).to(self.dtype)
-        deepstack = [f.to(self.dtype) for f in out.deepstack_features]
+        deepstack = []
+        for layer in out.deepstack_features:
+            # Newer Transformers splits each layer's visual tokens by image.
+            if isinstance(layer, (tuple, list)):
+                layer = torch.cat(layer, dim=0)
+            deepstack.append(layer.to(self.dtype))
         n_tokens = [len(f) for f in out.pooler_output]
         return features, deepstack, n_tokens
 
