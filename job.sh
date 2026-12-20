@@ -6,7 +6,7 @@ set -euo pipefail
 
 module --force purge
 module load StdEnv/2023 python/3.11.5 gcc/12.3 cuda/13.2 arrow/18.1.0
-source "$SCRATCH/venvs/m2-align/bin/activate"
+source "${M2_VENV:-$SCRATCH/venvs/m2-align}/bin/activate"
 
 # Compute nodes have no internet. Every model must already be in the cache.
 export HF_HOME="$SCRATCH/huggingface"
