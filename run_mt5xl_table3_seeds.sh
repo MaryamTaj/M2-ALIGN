@@ -52,7 +52,7 @@ base=(--parsable --account=def-annielee --gres=gpu:1 --cpus-per-task=8 --mem=64G
 export M2_VENV="$venv"
 for seed in 42 13 7; do
   ckpt="$sweep/stage3/mapping.pt"
-  dep=()
+  eval_args=("${base[@]}")
   if [[ "$seed" != 42 ]]; then
     ckpt="$out/seed$seed/stage3/mapping.pt"
     job=$(SCRATCH="$train_root" VISUAL_PIXELS=65536 sbatch "${base[@]}" --export=ALL --time=3-00:00:00 \
@@ -60,11 +60,11 @@ for seed in 42 13 7; do
       "$runner" python -m src.train --backbone qwen-8b --encoder mt5-xl --stage 3 \
       --cg50 --no-replay --seed "$seed" --load-from "$s2" --save-to "$ckpt")
     printf '%s\ttrain\t%s\n' "$seed" "$job" | tee -a "$out/jobs.tsv"
-    dep=(--dependency="afterok:${job%%;*}" --kill-on-invalid-dep=yes)
+    eval_args+=(--dependency="afterok:${job%%;*}" --kill-on-invalid-dep=yes)
   fi
   for spec in xgqa:65536 cvqa_mcq:602112; do
     bench=${spec%:*}
-    job=$(VISUAL_PIXELS="${spec#*:}" sbatch "${base[@]}" "${dep[@]}" \
+    job=$(VISUAL_PIXELS="${spec#*:}" sbatch "${eval_args[@]}" \
       --export=ALL --time=1-00:00:00 --job-name="mt5xl-s$seed-$bench" --output="$out/$bench-$seed-%j.log" \
       "$runner" python -m src.evaluate --approach mapping --backbone qwen-8b --encoder mt5-xl \
       --checkpoint "$ckpt" --benchmark "$bench" --results "$out/seed$seed/$bench")
