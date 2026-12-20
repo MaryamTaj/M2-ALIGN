@@ -75,6 +75,8 @@ def main() -> None:
     submit_parser.add_argument("--images", choices=["train", "reference"], default="train",
                                help="direct only: reference evaluates at the image size of the model's own paper.")
     submit_parser.add_argument("--max-examples", type=int, default=0, help="Score only the first N rows per language.")
+    submit_parser.add_argument("--cvqa-pixels", type=int, help="Override the visual budget only for CVQA evaluation.")
+    submit_parser.add_argument("--skip-submitted", action="store_true", help="Reserve each run once before submission.")
     submit_parser.add_argument("--dry-run", action="store_true", help="Print the sbatch commands, submit nothing.")
     submit_parser.add_argument("--overwrite", action="store_true", help="Replace checkpoints or results that already exist.")
 
@@ -150,6 +152,12 @@ def results_dir(args, benchmark: str) -> str:
 # Submitting
 def submit(args) -> None:
     folder = run_dir(args)
+    if args.skip_submitted and not args.dry_run:
+        try:
+            os.makedirs(folder, exist_ok=False)
+        except FileExistsError:
+            print(f"Existing run, skipping: {folder}")
+            return
     train_stages = [] if args.eval_only else args.stages
     outputs = [checkpoint_path(args, s) for s in train_stages] + [results_dir(args, b) for b in args.benchmarks]
     existing = [p for p in outputs if os.path.exists(p)]
@@ -161,6 +169,9 @@ def submit(args) -> None:
             k: getattr(args, k)
             for k in ("approach", "backbone", "encoder", "stages", "seed", "cg50", "no_replay", "images", "max_examples")
         }
+        if args.cvqa_pixels:
+            settings["cvqa_pixels"] = args.cvqa_pixels
+            settings["visual_pixels"] = int(os.environ.get("VISUAL_PIXELS", 65536))
         with open(os.path.join(folder, "run.json"), "w") as f:
             json.dump(settings, f, indent=2)
 
@@ -205,6 +216,8 @@ def eval_command(args, benchmark: str) -> list[str]:
         command += ["--images", args.images]
     if args.max_examples:
         command += ["--max-examples", str(args.max_examples)]
+    if args.cvqa_pixels and benchmark in ("cvqa", "cvqa_mcq"):
+        command = ["env", f"VISUAL_PIXELS={args.cvqa_pixels}", *command]
     return command
 
 
@@ -213,7 +226,7 @@ def sbatch(args, job: str, command: list[str], resources: dict, after: str) -> s
     name = f"{os.path.basename(run_dir(args))}_{job}"
     sbatch_args = [
         "sbatch", "--parsable", f"--account={ACCOUNT}", f"--job-name={name}", f"--chdir={REPO}",
-        "--mail-type=END,FAIL", f"--mail-user={MAIL_USER}",
+        *([] if args.skip_submitted else ["--mail-type=END,FAIL", f"--mail-user={MAIL_USER}"]),
         f"--output={os.path.join(run_dir(args), 'logs', job + '_%j.log')}",
         f"--gres=gpu:{resources['gpus']}", f"--cpus-per-task={resources['cpus']}",
         f"--mem={resources['mem']}", f"--time={resources['time']}",
@@ -225,6 +238,9 @@ def sbatch(args, job: str, command: list[str], resources: dict, after: str) -> s
         print(" ".join(full) + "\n")
         return f"<{job}>"
     job_id = subprocess.run(full, check=True, capture_output=True, text=True).stdout.strip().split(";")[0]
+    if args.skip_submitted:
+        with open(os.path.join(run_dir(args), "jobs.tsv"), "a") as log:
+            log.write(f"{job}\t{job_id}\n")
     print(f"{job}: job {job_id}" + (f" (after {after})" if after else ""))
     return job_id
 
