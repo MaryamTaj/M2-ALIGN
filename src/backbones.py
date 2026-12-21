@@ -659,9 +659,14 @@ class EvalOnlyBackbone(VLMBackbone):
         self.image_token_id = getattr(config, "image_token_id", None)
         if self.image_token_id is None:
             self.image_token_id = config.image_token_index
-        # Pangea's processor_config leaves this empty, but the processor needs
-        # it to count image tokens ("default" drops the CLS token).
-        if getattr(self.processor, "vision_feature_select_strategy", "") is None:
+        if model_id == BACKBONES["pangea-7b"][1]:
+            # Pangea's CLIP adds one CLS token. LlavaNextProcessor includes
+            # it before "default" subtracts one, even when the saved processor
+            # config omits num_additional_image_tokens.
+            self.processor.num_additional_image_tokens = 1
+            self.processor.patch_size = config.vision_config.patch_size
+            self.processor.vision_feature_select_strategy = config.vision_feature_select_strategy
+        elif getattr(self.processor, "vision_feature_select_strategy", "") is None:
             self.processor.vision_feature_select_strategy = config.vision_feature_select_strategy
         self.freeze()
 

@@ -83,7 +83,7 @@ def build(args) -> None:
 
     # Everything else (configs, tokenizer, processor, chat template) is LLaVA-OV's.
     for path in glob.glob(os.path.join(vlm_dir, "*")):
-        if not path.endswith(".safetensors"):
+        if os.path.isfile(path) and not path.endswith(".safetensors"):
             shutil.copy(path, args.out)
     with open(os.path.join(args.out, "vfa_merge.json"), "w") as f:
         json.dump({"vlm": VLM, "base": BASE, "finetuned": args.finetuned, "method": "ties",
