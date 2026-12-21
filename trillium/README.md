@@ -1,0 +1,48 @@
+# Trillium GPU · multilingual baselines
+
+Use the [GPU login](https://docs.scinet.utoronto.ca/index.php/SSH).
+Check the SSH host key before first use. From the Mac checkout on this branch run
+
+```bash
+bash trillium/transfer.sh
+```
+
+Override `RORQUAL_HOST` (default `rorqual_m2`) or `TRILLIUM_HOST` (default
+`santimn@trillium-gpu.scinet.utoronto.ca`) for other SSH profiles.
+The script streams the 17 panels from Rorqual through a temporary local tar file.
+It resolves links, copies only referenced images and rewrites image paths.
+It stages the committed tree and dataset in a fresh scratch directory on Trillium.
+Keep the printed cd command. No training data, Hugging Face token, virtual environment
+or Rorqual Slurm jobs are transferred.
+
+On Trillium GPU use that cd command, then run
+
+```bash
+bash trillium/setup.sh
+bash trillium/submit.sh --dry-run
+bash trillium/submit.sh pangea-7b aya-vision-8b
+bash trillium/vfa.sh
+# Run the command printed by vfa.sh to submit the VFA evaluations.
+squeue -u "$USER"
+```
+
+Setup uses the Alliance torch wheelhouse and installs Transformers 5 in a
+dedicated environment. It records package versions in trillium-packages.txt.
+Set and export M2_MODULES before setup and submission to override module names,
+or set it to an empty string for a preconfigured environment. M2_VENV and
+M2_ACCOUNT override the environment and Slurm account. If only one model is
+available, pass its name to both setup.sh and submit.sh. For restricted downloads
+authenticate on the login node using the same HF_HOME ($SCRATCH/huggingface).
+Keep credentials out of Slurm job environments.
+
+VFA reuses a completed merge at $SCRATCH/M2-ALIGN/models/llava-ov-8b-vfa.
+Otherwise it caches the two source models and the [authors' Qwen3-8B-Base
+fine-tune](https://github.com/sustech-nlp/VFA) from ModelScope, then schedules
+src.build_vfa. To reuse a local unmerged fine-tune set VFA_FINETUNED to its
+absolute directory. This merge is separate from training M2-ALIGN.
+
+Each submission creates a fresh results directory. Check jobs.tsv before
+resubmitting. Each model gets two one-GPU smoke jobs (one item per language)
+and two dependent full jobs on xgqa and cvqa_mcq. Inspect full/MODEL/BENCHMARK/summary.json.
+VFA uses 65536 and 602112 visual pixels respectively. Pangea and Aya use their
+native processors. All use direct scoring. No mapping jobs are submitted.
