@@ -51,6 +51,7 @@ class TrilliumTest(unittest.TestCase):
             self.assertEqual(len(jobs), 12)
             for i, job in enumerate(jobs):
                 self.assertIn("--gpus-per-node=1", job)
+                self.assertNotIn("--kill-on-invalid-dep", job)
                 self.assertNotIn("--mem", job)
                 self.assertNotIn("--cpus-per-task", job)
                 self.assertIn("src.evaluate --approach direct", job)
@@ -62,3 +63,26 @@ class TrilliumTest(unittest.TestCase):
                     self.assertIn("--max-examples 1", job)
                     if i >= 8:
                         self.assertIn("--dependency=afterok:79", job)
+
+            partial = root / "results.partial"
+            partial.mkdir()
+            (partial / "jobs.tsv").write_text("test-pangea-7b-xgqa\t1610194\n")
+            for _ in range(2):
+                subprocess.run(["bash", "trillium/submit.sh", "--resume", partial.name, "pangea-7b"],
+                               check=True, cwd=root, capture_output=True,
+                               env=dict(os.environ, PATH=tmp + ":" + os.environ["PATH"]))
+            added = (root / "calls").read_text().splitlines()[12:]
+            self.assertEqual(len(added), 3)
+            self.assertIn("--dependency=afterok:1610194", added[0])
+            self.assertIn("--dependency=afterok:114", added[2])
+            (partial / "jobs.tsv").write_text("test-pangea-7b-xgqa\t1610194\n")
+            smoke = partial / "smoke/pangea-7b/xgqa"
+            smoke.mkdir(parents=True)
+            (smoke / "summary.json").write_text("{}")
+            accounting = root / "sacct"
+            accounting.write_text("#!/bin/bash\necho COMPLETED\n")
+            accounting.chmod(0o755)
+            subprocess.run(["bash", "trillium/submit.sh", "--resume", partial.name, "pangea-7b"],
+                           check=True, cwd=root, capture_output=True,
+                           env=dict(os.environ, PATH=tmp + ":" + os.environ["PATH"]))
+            self.assertNotIn("--dependency", (root / "calls").read_text().splitlines()[15])

@@ -46,3 +46,10 @@ resubmitting. Each model gets two one-GPU smoke jobs (one item per language)
 and two dependent full jobs on xgqa and cvqa_mcq. Inspect full/MODEL/BENCHMARK/summary.json.
 VFA uses 65536 and 602112 visual pixels respectively. Pangea and Aya use their
 native processors. All use direct scoring. No mapping jobs are submitted.
+
+To finish a partially submitted chain, run
+`bash trillium/submit.sh --resume results.XXXXXX pangea-7b` with the original
+results directory. This skips jobs recorded in jobs.tsv, including failed
+jobs. Check their state before resuming. Full evaluations depend on successful
+smoke tests. A failed prerequisite may leave a pending job with reason
+DependencyNeverSatisfied on Trillium.
