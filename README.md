@@ -311,3 +311,29 @@ python -m src.launch submit --approach mapping --backbone qwen-8b --encoder nllb
 Omit `--cg50` for the plain control. Use the same replay setting in both arms. For seeds that share a stage-2 checkpoint, pass that checkpoint to `src.train --stage 3 --load-from` for every seed and use a distinct `--save-to` for each. Historical panels used `VISUAL_PIXELS=65536` for xGQA and `602112` for CVQA. Set the appropriate value per evaluation and verify identical panel IDs before comparing trainer versions.
 
 For paired accuracy use `analysis/arch_compare.py` with `--arm 'ctrl=/path/to/control/{L}.jsonl'`, an analogous cultural arm and `--full-only` for each. For xGQA supply `--image-map` pointing to one complete language result file. For the CVQA overlap audit, pass all six mixed files to `analysis/cg_entity_overlap.py` with repeated `--training` flags and each scored panel via `--panel LANG=PATH`. Its `--emit-labels` output feeds the paired analysis via `--subset-labels`. Use `analysis/cg_seed_spread.py` to summarize the paired seed reports.
+
+## CVQA likelihood check with saved Qwen3-VL-8B and mT5-XL checkpoints
+
+Use the same completed checkpoints and ten CVQA panels as the existing MCQ table.
+From the checkout on the login node, preview the paths, then submit four evaluation jobs.
+
+```bash
+python -m src.cvqa_likelihood --dry-run
+python -m src.cvqa_likelihood
+# After all jobs finish, use the printed Results directory.
+python -m src.cvqa_likelihood --collect /path/to/cvqa-likelihood-XXXXXX
+```
+
+Defaults are seed 42, direct Qwen, full CG50 without replay, the full run's
+stage 2, and translated-only stage 3 without replay. If the MCQ row without
+stage 3 used a separate run, pass `--no-stage3 /path/to/stage2/mapping.pt`.
+Use `--full`, `--control` and `--seed` to match other paths or seeds.
+Add `--all-ablations` to include the runs without stage 1 and without stage 2.
+Each submission creates a fresh directory under `$SCRATCH/M2-ALIGN`.
+
+This runs only `cvqa` at 602112 pixels. It hides the options and ranks answer
+strings by mean token log probability. Compare the reported full minus direct
+gap with the same gap in the existing `cvqa_mcq` table, per language and as
+an unweighted language mean. A change in the gap measures sensitivity to
+both option visibility and scoring. For paired tests across protocols, verify
+the original MCQ item records against these outputs first.
