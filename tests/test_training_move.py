@@ -96,3 +96,21 @@ class MoveTest(unittest.TestCase):
             for j in jobs[4:7]:
                 self.assertIn("--dependency=afterok:103", j)
             self.assertIn("translate-then-test", jobs[-1])
+
+    def test_offline_cache_matches_download(self):
+        import ast
+        from fnmatch import fnmatch
+
+        def exclusions(script):
+            text = (Path(pack.__file__).parent / script).read_text()
+            code = text.split("python - <<'PY'\n")[1].split("\nPY\n")[0]
+            return next(ast.literal_eval(node.value) for node in ast.walk(ast.parse(code))
+                        if isinstance(node, ast.keyword) and node.arg == "ignore_patterns")
+
+        patterns = exclusions("start_training.sh")
+        self.assertEqual(patterns, exclusions("cache_training.sh"))
+        for item in ("flax_model.msgpack", "tf_model.h5"):
+            self.assertTrue(any(fnmatch(item, p) for p in patterns))
+        for item in ("pytorch_model.bin", "model.safetensors", "model-00001-of-00005.safetensors",
+                     "config.json", "spiece.model"):
+            self.assertFalse(any(fnmatch(item, p) for p in patterns))

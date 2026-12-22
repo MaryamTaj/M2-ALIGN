@@ -15,7 +15,8 @@ from huggingface_hub import snapshot_download
 from src.backbones import BACKBONES, HF_CACHE
 from src.encoders import ENCODERS
 for repo in (BACKBONES["qwen-8b"][1], ENCODERS["mt5-xl"][1]):
-    print(snapshot_download(repo, cache_dir=HF_CACHE, local_files_only=True))
+    print(snapshot_download(repo, cache_dir=HF_CACHE, local_files_only=True,
+                            ignore_patterns=["*.h5", "*.msgpack", "*.ot", "onnx/*"]))
 PY
 # Batch jobs source env.sh again with the cluster's original SCRATCH.
 export SCRATCH="$M2_BASE"
