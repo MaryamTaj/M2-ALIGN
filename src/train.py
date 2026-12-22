@@ -43,11 +43,16 @@ def main() -> None:
     parser.add_argument("--translation-replay", action="store_true")
     parser.add_argument("--seed", type=int, default=SEED)
     parser.add_argument("--max-steps", type=int, default=0, help="Smoke test: stop each epoch after this many updates.")
+    parser.add_argument("--single-epoch", type=int, choices=range(1, EPOCHS + 1),
+                        help="Run one numbered Stage 3 epoch, continuing the preceding optimizer state.")
     train(parser.parse_args())
 
 
 def train(args) -> None:
     rank, world_size, device = init_distributed()
+    single = getattr(args, "single_epoch", None)
+    if single and (args.stage != 3 or not args.no_replay or world_size != 1 or args.max_steps):
+        raise ValueError("--single-epoch requires single GPU Stage 3 without replay or step limits")
     set_seed(args.seed)
     model = build_model(args.backbone, args.encoder, device)
     if args.load_from:
@@ -71,7 +76,13 @@ def train(args) -> None:
     optimizer = torch.optim.AdamW(model.mapping.parameters(), lr=LEARNING_RATE)
 
     best_val, step = float("inf"), 0
-    for epoch in range(EPOCHS):
+    epochs = range(EPOCHS)
+    if single:
+        epochs = [single - 1]
+        state_path = args.save_to + ".resume"
+        if single > 1:
+            step, best_val = restore_epoch(state_path, model, optimizer, args.seed, single - 1)
+    for epoch in epochs:
         step = train_epoch(model, train_loader, replay, optimizer, args, rank, world_size, step)
         val_loss = validate(model, val_loader, world_size, args.max_steps)
         if rank == 0:
@@ -81,8 +92,35 @@ def train(args) -> None:
                 save_checkpoint(args.save_to, model, val_loss)
                 print(f"saved best checkpoint -> {args.save_to}", flush=True)
 
+        if single and single < EPOCHS:
+            store_epoch(state_path, model, optimizer, args.seed, single, step, best_val)
+    if single and (not os.path.isfile(args.save_to) or best_val == float("inf")):
+        raise RuntimeError("No valid best checkpoint after epoch")
     if world_size > 1:
         dist.destroy_process_group()
+
+
+def store_epoch(path, model, optimizer, seed, epoch, step, best_val):
+    # The best validation mapping is for evaluation. Continue from the latest weights.
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    torch.save(dict(mapping=model.mapping.state_dict(), optimizer=optimizer.state_dict(),
+                    seed=seed, epoch=epoch, step=step, best_val=best_val,
+                    python=random.getstate(), cpu=torch.get_rng_state(),
+                    cuda=torch.cuda.get_rng_state() if torch.cuda.is_available() else None), path + ".tmp")
+    os.replace(path + ".tmp", path)
+
+
+def restore_epoch(path, model, optimizer, seed, previous):
+    state = torch.load(path, map_location="cpu", weights_only=True)
+    if state["seed"] != seed or state["epoch"] != previous:
+        raise ValueError(f"Expected epoch {previous} of seed {seed} in {path}")
+    model.mapping.load_state_dict(state["mapping"])
+    optimizer.load_state_dict(state["optimizer"])
+    random.setstate(state["python"])
+    torch.set_rng_state(state["cpu"])
+    if state["cuda"] is not None:
+        torch.cuda.set_rng_state(state["cuda"])
+    return state["step"], state["best_val"]
 
 
 def init_distributed() -> tuple[int, int, torch.device]:

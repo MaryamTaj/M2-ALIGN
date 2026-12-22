@@ -53,3 +53,29 @@ results directory. This skips jobs recorded in jobs.tsv, including failed
 jobs. Check their state before resuming. Full evaluations depend on successful
 smoke tests. A failed prerequisite may leave a pending job with reason
 DependencyNeverSatisfied on Trillium.
+
+## Move the three training seeds from Rorqual
+
+The migration wrapper targets Santiago's existing scratch checkout
+`/scratch/santimn/m2-trillium.qlGGBD` and the same SSH profiles as transfer.sh.
+Run `bash trillium/migrate.sh` from the committed Mac checkout once.
+It installs training scripts on Trillium, reads each run's jobs.tsv and Slurm
+accounting on Rorqual, and submits a CPU export there. It leaves all source
+jobs alone. Only successful stages are eligible for checkpoint reuse.
+Jobs that finish after the accounting snapshot are excluded from that snapshot.
+Check `$SCRATCH/m2-pack-JOBID.log` on Rorqual. A partial archive is unusable.
+
+Run `bash trillium/cache_training.sh` on Trillium GPU from that checkout.
+Use Globus to copy the completed m2-train.tar from Rorqual scratch to the
+top of Trillium scratch. Allow room for the archive and its extracted copy.
+After transfer, run `bash trillium/start_training.sh --dry-run` to extract
+and inspect, then `bash trillium/start_training.sh` to submit. Run from a
+normal login environment with SCRATCH pointing at cluster scratch.
+The launcher reuses recorded job IDs on subsequent calls. It does not retry
+failed jobs automatically. Check M2-ALIGN/runs/*/trillium.tsv and logs.
+
+The three single-GPU Stage 3 jobs per seed each run one epoch, restoring
+the latest weights, optimizer, random states, update count and best loss.
+Evaluation uses the best mapping across epochs. Stage 1 uses four GPUs.
+The two CVQA protocols and xGQA depend on successful training. The optional
+CVQA translate-then-test job uses cached translations when panels match.
