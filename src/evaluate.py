@@ -175,8 +175,14 @@ class CVQAOpen(Benchmark):
 
     data, langs = "cvqa", CVQA_LANGS
 
+    def __init__(self, english=False):
+        self.english = english
+
     def score(self, predictor, row):
-        messages = chat(VQA_SYSTEM, cvqa_open_ended_prompt(row["question"]))
+        prompt = cvqa_open_ended_prompt(row["question"])
+        if self.english:
+            prompt += "\nAnswer in English."
+        messages = chat(VQA_SYSTEM, prompt)
         scores = predictor.choice_scores(row, messages, row["choices"])
         best = max(range(len(scores)), key=scores.__getitem__)
         return {
@@ -269,6 +275,7 @@ class Math(Benchmark):
 BENCHMARKS = {
     "xgqa": XGQA(),
     "cvqa": CVQAOpen(),
+    "cvqa_english": CVQAOpen(english=True),
     "cvqa_mcq": CVQAClosed(),
     # PangeaBench prompts and scoring on our data (for the comparable reference rows)...
     "xgqa_pangea": XGQAPangea("xgqa"),

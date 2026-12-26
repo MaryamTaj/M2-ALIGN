@@ -48,3 +48,20 @@ class ComparisonModelsTest(unittest.TestCase):
             self.assertEqual((out / "config.json").read_text(), "{}")
             self.assertEqual(json.loads((out / "vfa_merge.json").read_text())["n_merged_tensors"], 1)
             self.assertTrue(torch.equal(load_file(out / "model.safetensors")[key], torch.ones(4)))
+
+    def test_cvqa_english_changes_only_instruction(self):
+        from src.evaluate import BENCHMARKS
+        from unittest.mock import Mock
+
+        row = dict(question="¿Qué ves?", choices=["dog", "cat"], answer_index=1)
+        predictor = Mock()
+        predictor.choice_scores.return_value = [-2.0, -0.5]
+        original = BENCHMARKS["cvqa"].score(predictor, row)
+        english = BENCHMARKS["cvqa_english"].score(predictor, row)
+        self.assertEqual(original, english)
+        self.assertTrue(english["correct"])
+        for call, suffix in zip(predictor.choice_scores.call_args_list, ["", "\nAnswer in English."]):
+            source, messages, choices = call.args
+            self.assertEqual(source["question"], "¿Qué ves?")
+            self.assertEqual(messages[-1]["content"], "Question: ¿Qué ves?" + suffix)
+            self.assertEqual(choices, ["dog", "cat"])

@@ -42,7 +42,7 @@ BACKBONE_NAMES = ["qwen-2b", "qwen-8b", "qwen-32b", "gemma-12b", "llava-ov-8b"]
 # Comparison models: --approach direct only.
 EVAL_ONLY_BACKBONES = ["pangea-7b", "aya-vision-8b", "llava-ov-8b-vfa"]
 BENCHMARK_NAMES = [
-    "xgqa", "cvqa", "cvqa_mcq", "xgqa_pangea", "cvqa_mcq_pangea",
+    "xgqa", "cvqa", "cvqa_english", "cvqa_mcq", "xgqa_pangea", "cvqa_mcq_pangea",
     "xgqa_pangeabench", "cvqa_pangeabench_local", "cvqa_pangeabench_en",
     "worldcuisines_task1", "worldcuisines_task2", "mgsm", "msvamp",
 ]
@@ -216,7 +216,7 @@ def eval_command(args, benchmark: str) -> list[str]:
         command += ["--images", args.images]
     if args.max_examples:
         command += ["--max-examples", str(args.max_examples)]
-    if args.cvqa_pixels and benchmark in ("cvqa", "cvqa_mcq"):
+    if args.cvqa_pixels and benchmark in ("cvqa", "cvqa_english", "cvqa_mcq"):
         command = ["env", f"VISUAL_PIXELS={args.cvqa_pixels}", *command]
     return command
 
