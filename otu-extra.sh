@@ -31,7 +31,7 @@ PY
     ;;
   smoke)
     for model in "$@"; do
-      sbatch --job-name="smoke-$model" --gres=gpu:h200_nvl:1 --time=02:00:00 \
+      sbatch --job-name="smoke-$model" --gres="gpu:$M2_TRAIN_GPU:1" --time=02:00:00 \
         --chdir="$PWD" --output="$SCRATCH/smoke_${model}_%j.log" job.sh \
         env USE_HUB_KERNELS=0 bash -ec '
           m=$1

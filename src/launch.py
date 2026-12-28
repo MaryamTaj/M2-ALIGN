@@ -63,17 +63,24 @@ EVAL_RESOURCES = {"gpus": 1, "cpus": 8, "mem": "64G", "time": "12:00:00"}
 EVAL_TIME = {"xgqa": "1-00:00:00", "xgqa_pangea": "1-00:00:00", "xgqa_pangeabench": "1-00:00:00"}
 
 # Ontario Tech's cluster. Set M2_CLUSTER=otu there. Its limit is 7 days per job.
-# Training uses whole H200s, because slices cannot be combined. Evaluation fits
-# a 71 GB slice. Cores and memory come with the GPU, so they are not requested.
+# Stages 2 and 3 train on M2_TRAIN_GPU: a whole H200, or a 71 GB slice with 3/7 of
+# its speed, which gets twice the time. Stage 1 needs whole cards, because slices
+# cannot be combined. Cores and memory come with the GPU, so they are not requested.
 ON_OTU = os.environ.get("M2_CLUSTER") == "otu"
 if ON_OTU:
     WHOLE_GPU, GPU_SLICE = "h200_nvl", "h200_nvl_3g.71gb"
+    TRAIN_GPU = os.environ.get("M2_TRAIN_GPU", WHOLE_GPU)
+    ON_SLICE = TRAIN_GPU != WHOLE_GPU
     RESOURCES = {
         1: {"gpus": 2, "gpu_type": WHOLE_GPU, "time": "4-00:00:00"},
-        2: {"gpus": 1, "gpu_type": WHOLE_GPU, "time": "2-00:00:00"},
-        3: {"gpus": 1, "gpu_type": WHOLE_GPU, "time": "5-00:00:00"},
+        2: {"gpus": 1, "gpu_type": TRAIN_GPU, "time": "4-00:00:00" if ON_SLICE else "2-00:00:00"},
+        3: {"gpus": 1, "gpu_type": TRAIN_GPU, "time": "7-00:00:00" if ON_SLICE else "5-00:00:00"},
     }
-    EPOCH_TIME = {1: "1-12:00:00", 2: "1-00:00:00", 3: "2-00:00:00"}
+    EPOCH_TIME = {
+        1: "1-12:00:00",
+        2: "2-00:00:00" if ON_SLICE else "1-00:00:00",
+        3: "4-00:00:00" if ON_SLICE else "2-00:00:00",
+    }
     EVAL_RESOURCES = {"gpus": 1, "gpu_type": GPU_SLICE, "time": "1-12:00:00"}
     EVAL_TIME = {benchmark: "3-00:00:00" for benchmark in EVAL_TIME}
 
