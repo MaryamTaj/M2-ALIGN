@@ -64,6 +64,11 @@ def cvqa_open_ended_prompt(question: str) -> str:
     return f"Question: {question}"
 
 
+def cvqa_english_prompt(question: str) -> str:
+    """The open-ended prompt, plus the answer language. The options are in English, but cvqa's prompt never says so."""
+    return f"{cvqa_open_ended_prompt(question)}\nAnswer in English."
+
+
 def cvqa_mcq_prompt(question: str, choices: list[str]) -> str:
     options = "\n".join(f"{OPTION_LETTERS[i]}. {c}" for i, c in enumerate(choices))
     return f"Question: {question}\n{options}\nAnswer with the option's letter from the given choices directly."
@@ -175,8 +180,11 @@ class CVQAOpen(Benchmark):
 
     data, langs = "cvqa", CVQA_LANGS
 
+    def __init__(self, prompt=cvqa_open_ended_prompt) -> None:
+        self.prompt = prompt
+
     def score(self, predictor, row):
-        messages = chat(VQA_SYSTEM, cvqa_open_ended_prompt(row["question"]))
+        messages = chat(VQA_SYSTEM, self.prompt(row["question"]))
         scores = predictor.choice_scores(row, messages, row["choices"])
         best = max(range(len(scores)), key=scores.__getitem__)
         return {
@@ -269,6 +277,7 @@ class Math(Benchmark):
 BENCHMARKS = {
     "xgqa": XGQA(),
     "cvqa": CVQAOpen(),
+    "cvqa_english": CVQAOpen(cvqa_english_prompt),
     "cvqa_mcq": CVQAClosed(),
     # PangeaBench prompts and scoring on our data (for the comparable reference rows)...
     "xgqa_pangea": XGQAPangea("xgqa"),
@@ -416,6 +425,7 @@ def main() -> None:
     parser.add_argument("--benchmark", required=True, choices=list(BENCHMARKS))
     parser.add_argument("--results", required=True, help="Folder for the per-language records and summary.json.")
     parser.add_argument("--max-examples", type=int, default=0, help="Score only the first N rows per language (VFA used 1000).")
+    parser.add_argument("--langs", default="", help="Comma-separated subset of the benchmark's languages, e.g. ru,zh,en. Default: all.")
     parser.add_argument(
         "--images", choices=["train", "reference"], default="train",
         help="train: the size our mapping trains with. reference: the size the model's paper evaluated with.",
@@ -423,6 +433,9 @@ def main() -> None:
     args = parser.parse_args()
     if args.approach == "mapping" and not (args.encoder and args.checkpoint):
         parser.error("--approach mapping needs --encoder and --checkpoint")
+    unknown = set(args.langs.split(",")) - set(BENCHMARKS[args.benchmark].langs) if args.langs else set()
+    if unknown:
+        parser.error(f"--langs: {sorted(unknown)} not in {args.benchmark}'s languages {BENCHMARKS[args.benchmark].langs}")
     evaluate(args)
 
 
@@ -437,11 +450,10 @@ def load_rows(approach: str, benchmark: Benchmark, lang: str) -> list[dict]:
 
 def evaluate(args) -> None:
     benchmark = BENCHMARKS[args.benchmark]
+    langs = args.langs.split(",") if args.langs else benchmark.langs
     # Load every language's rows first. Any translating happens here, and
     # the translator is freed before the backbone loads.
-    rows_by_lang = {
-        lang: load_rows(args.approach, benchmark, lang)[:args.max_examples or None] for lang in benchmark.langs
-    }
+    rows_by_lang = {lang: load_rows(args.approach, benchmark, lang)[:args.max_examples or None] for lang in langs}
     load_translator.cache_clear()
     torch.cuda.empty_cache()
 
@@ -449,7 +461,6 @@ def evaluate(args) -> None:
     if args.images == "reference":
         predictor.backbone.image_kwargs = predictor.backbone.reference_image_kwargs
     print(f"image processing: {args.images} {predictor.backbone.image_kwargs or '(processor defaults)'}", flush=True)
-    summary = {}
     for lang, rows in rows_by_lang.items():
         records = [{**row, **benchmark.score(predictor, row)} for row in tqdm(rows, desc=f"{args.benchmark}/{lang}")]
         for r in records[:3]:
@@ -457,9 +468,16 @@ def evaluate(args) -> None:
         # Write each language as soon as it finishes, so a timed-out job keeps what it has done.
         write_jsonl(os.path.join(args.results, f"{lang}.jsonl"), records)
         accuracy = 100 * sum(r["correct"] for r in records) / len(records)
-        summary[lang] = {"accuracy": round(accuracy, 2), "n": len(records)}
         print(f"{args.benchmark} {lang}: {accuracy:.2f}% (n={len(records)})", flush=True)
 
+    # Summarize every language with records in the folder, so a --langs rerun
+    # after a timeout still gives one summary for all languages.
+    summary = {}
+    for lang in benchmark.langs:
+        path = os.path.join(args.results, f"{lang}.jsonl")
+        if os.path.exists(path):
+            records = read_jsonl(path)
+            summary[lang] = {"accuracy": round(100 * sum(r["correct"] for r in records) / len(records), 2), "n": len(records)}
     with open(os.path.join(args.results, "summary.json"), "w") as f:
         json.dump(summary, f, indent=2)
 

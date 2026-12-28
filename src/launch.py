@@ -42,20 +42,40 @@ BACKBONE_NAMES = ["qwen-2b", "qwen-8b", "qwen-32b", "gemma-12b", "llava-ov-8b"]
 # Comparison models: --approach direct only.
 EVAL_ONLY_BACKBONES = ["pangea-7b", "aya-vision-8b", "llava-ov-8b-vfa"]
 BENCHMARK_NAMES = [
-    "xgqa", "cvqa", "cvqa_mcq", "xgqa_pangea", "cvqa_mcq_pangea",
+    "xgqa", "cvqa", "cvqa_english", "cvqa_mcq", "xgqa_pangea", "cvqa_mcq_pangea",
     "xgqa_pangeabench", "cvqa_pangeabench_local", "cvqa_pangeabench_en",
     "worldcuisines_task1", "worldcuisines_task2", "mgsm", "msvamp",
 ]
 
-# Slurm resources per training stage. 
+# Slurm resources per training stage. On Narval's A100s the longest runs took
+# about 15 h (stage 1), 6 h (stage 2) and 21 h (stage 3), so 24 h covers each.
+# 24 h is also the longest GPU job Trillium allows.
 RESOURCES = {
-    1: {"gpus": 4, "cpus": 48, "mem": "490G", "time": "2-00:00:00"},
+    1: {"gpus": 4, "cpus": 48, "mem": "490G", "time": "1-00:00:00"},
     2: {"gpus": 1, "cpus": 8, "mem": "64G", "time": "1-00:00:00"},
-    3: {"gpus": 1, "cpus": 8, "mem": "64G", "time": "3-00:00:00"},
+    3: {"gpus": 1, "cpus": 8, "mem": "64G", "time": "1-00:00:00"},
 }
+# --epoch-jobs: train.py's number of epochs, and the time limit for one epoch of each stage.
+EPOCHS = 3
+EPOCH_TIME = {1: "14:00:00", 2: "12:00:00", 3: "23:00:00"}
 EVAL_RESOURCES = {"gpus": 1, "cpus": 8, "mem": "64G", "time": "12:00:00"}
 # xGQA has about 12,600 questions in each of its 7 languages.
 EVAL_TIME = {"xgqa": "1-00:00:00", "xgqa_pangea": "1-00:00:00", "xgqa_pangeabench": "1-00:00:00"}
+
+# Ontario Tech's cluster. Set M2_CLUSTER=otu there. Its limit is 7 days per job.
+# Training uses whole H200s, because slices cannot be combined. Evaluation fits
+# a 71 GB slice. Cores and memory come with the GPU, so they are not requested.
+ON_OTU = os.environ.get("M2_CLUSTER") == "otu"
+if ON_OTU:
+    WHOLE_GPU, GPU_SLICE = "h200_nvl", "h200_nvl_3g.71gb"
+    RESOURCES = {
+        1: {"gpus": 2, "gpu_type": WHOLE_GPU, "time": "4-00:00:00"},
+        2: {"gpus": 1, "gpu_type": WHOLE_GPU, "time": "2-00:00:00"},
+        3: {"gpus": 1, "gpu_type": WHOLE_GPU, "time": "5-00:00:00"},
+    }
+    EPOCH_TIME = {1: "1-12:00:00", 2: "1-00:00:00", 3: "2-00:00:00"}
+    EVAL_RESOURCES = {"gpus": 1, "gpu_type": GPU_SLICE, "time": "1-12:00:00"}
+    EVAL_TIME = {benchmark: "3-00:00:00" for benchmark in EVAL_TIME}
 
 
 def main() -> None:
@@ -71,6 +91,9 @@ def main() -> None:
     submit_parser.add_argument("--stages", default="", help="mapping only, e.g. 1,2,3 or 2,3.")
     submit_parser.add_argument("--benchmarks", required=True, help="Comma-separated, e.g. xgqa,cvqa,cvqa_mcq.")
     submit_parser.add_argument("--seed", type=int, default=SEED)
+    submit_parser.add_argument("--load-from", default="", help="mapping only: start the first stage from this checkpoint.")
+    submit_parser.add_argument("--epoch-jobs", action="store_true",
+                               help="mapping only: one job per epoch, for stages longer than the cluster's time limit.")
     submit_parser.add_argument("--eval-only", action="store_true", help="mapping only: evaluate checkpoints already trained.")
     submit_parser.add_argument("--images", choices=["train", "reference"], default="train",
                                help="direct only: reference evaluates at the image size of the model's own paper.")
@@ -107,6 +130,8 @@ def check_run(args) -> str:
         return "--no-replay requires mapping with stage 3"
     if args.cg50 and (args.approach != "mapping" or 3 not in args.stages):
         return "--cg50 requires mapping with stage 3"
+    if args.epoch_jobs and (args.approach != "mapping" or (3 in args.stages and not args.no_replay)):
+        return "--epoch-jobs requires mapping, and --no-replay with stage 3"
     if args.approach != "mapping":
         if args.encoder or args.stages or args.eval_only:
             return f"--approach {args.approach} trains nothing, so it takes no --encoder, --stages or --eval-only"
@@ -117,6 +142,8 @@ def check_run(args) -> str:
         return "--approach mapping needs --stages, e.g. 1,2,3"
     if any(s not in RESOURCES for s in args.stages) or args.stages != sorted(set(args.stages)):
         return f"--stages must be distinct stages from {sorted(RESOURCES)}, in order, e.g. 1,2,3"
+    if args.load_from and not os.path.exists(args.load_from):
+        return f"--load-from: no checkpoint at {args.load_from}"
     if args.eval_only and not os.path.exists(checkpoint_path(args, args.stages[-1])):
         return f"--eval-only needs a trained checkpoint at {checkpoint_path(args, args.stages[-1])}"
     return ""
@@ -130,6 +157,9 @@ def run_dir(args) -> str:
     else:
         # Greedy decoding with a frozen backbone does not depend on the seed.
         name = f"{args.approach}_{args.backbone}"
+    if args.load_from:
+        # e.g. .../stage2/mapping.pt -> _from_stage2
+        name += "_from_" + os.path.basename(os.path.dirname(args.load_from))
     if args.cg50:
         name += "_cg50"
     if args.no_replay:
@@ -165,9 +195,14 @@ def submit(args) -> None:
         sys.exit("These already exist. Pass --overwrite to replace them:\n  " + "\n  ".join(existing))
     if not args.dry_run:
         os.makedirs(os.path.join(folder, "logs"), exist_ok=True)
+        for stage in train_stages:
+            # With --overwrite, a finished run's saved progress would make --one-epoch skip training.
+            progress = os.path.join(folder, f"stage{stage}", "training_state.pt")
+            if os.path.exists(progress):
+                os.remove(progress)
         settings = {
             k: getattr(args, k)
-            for k in ("approach", "backbone", "encoder", "stages", "seed", "cg50", "no_replay", "images", "max_examples")
+            for k in ("approach", "backbone", "encoder", "stages", "seed", "load_from", "cg50", "no_replay", "images", "max_examples")
         }
         if args.cvqa_pixels:
             settings["cvqa_pixels"] = args.cvqa_pixels
@@ -177,7 +212,12 @@ def submit(args) -> None:
 
     after = ""
     for stage in train_stages:
-        after = sbatch(args, f"stage{stage}", train_command(args, stage), RESOURCES[stage], after)
+        if not args.epoch_jobs:
+            after = sbatch(args, f"stage{stage}", train_command(args, stage), RESOURCES[stage], after)
+            continue
+        for epoch in range(EPOCHS):
+            resources = {**RESOURCES[stage], "time": EPOCH_TIME[stage]}
+            after = sbatch(args, f"stage{stage}_epoch{epoch}", train_command(args, stage) + ["--one-epoch"], resources, after)
     for benchmark in args.benchmarks:
         resources = {**EVAL_RESOURCES, "time": EVAL_TIME.get(benchmark, EVAL_RESOURCES["time"])}
         sbatch(args, f"eval_{benchmark}", eval_command(args, benchmark), resources, after)
@@ -195,6 +235,8 @@ def train_command(args, stage: int) -> list[str]:
     if stage != args.stages[0]:
         previous = args.stages[args.stages.index(stage) - 1]
         command += ["--load-from", checkpoint_path(args, previous)]
+    elif args.load_from:
+        command += ["--load-from", args.load_from]
     # w/o Stage 1 also drops translation replay. Math replay is always on.
     if args.no_replay and stage == 3:
         command.append("--no-replay")
@@ -216,7 +258,7 @@ def eval_command(args, benchmark: str) -> list[str]:
         command += ["--images", args.images]
     if args.max_examples:
         command += ["--max-examples", str(args.max_examples)]
-    if args.cvqa_pixels and benchmark in ("cvqa", "cvqa_mcq"):
+    if args.cvqa_pixels and benchmark in ("cvqa", "cvqa_english", "cvqa_mcq"):
         command = ["env", f"VISUAL_PIXELS={args.cvqa_pixels}", *command]
     return command
 
@@ -225,11 +267,10 @@ def sbatch(args, job: str, command: list[str], resources: dict, after: str) -> s
     """Submit command through job.sh. Starts only after job id `after` succeeds, if given. Returns the new job id."""
     name = f"{os.path.basename(run_dir(args))}_{job}"
     sbatch_args = [
-        "sbatch", "--parsable", f"--account={ACCOUNT}", f"--job-name={name}", f"--chdir={REPO}",
-        *([] if args.skip_submitted else ["--mail-type=END,FAIL", f"--mail-user={MAIL_USER}"]),
+        "sbatch", "--parsable", *account_flags(), f"--job-name={name}", f"--chdir={REPO}",
+        *([] if args.skip_submitted else mail_flags()),
         f"--output={os.path.join(run_dir(args), 'logs', job + '_%j.log')}",
-        f"--gres=gpu:{resources['gpus']}", f"--cpus-per-task={resources['cpus']}",
-        f"--mem={resources['mem']}", f"--time={resources['time']}",
+        *hardware_flags(resources), f"--time={resources['time']}",
     ]
     if after:
         sbatch_args += [f"--dependency=afterok:{after}", "--kill-on-invalid-dep=yes"]
@@ -243,6 +284,28 @@ def sbatch(args, job: str, command: list[str], resources: dict, after: str) -> s
             log.write(f"{job}\t{job_id}\n")
     print(f"{job}: job {job_id}" + (f" (after {after})" if after else ""))
     return job_id
+
+
+def account_flags() -> list[str]:
+    """OTU charges your own lab by default, so it needs no account."""
+    return [] if ON_OTU else [f"--account={ACCOUNT}"]
+
+
+def mail_flags() -> list[str]:
+    """OTU only mails your university address, so it takes no --mail-user."""
+    return ["--mail-type=END,FAIL"] + ([] if ON_OTU else [f"--mail-user={MAIL_USER}"])
+
+
+def hardware_flags(resources: dict) -> list[str]:
+    """The sbatch flags that request GPUs, cores and memory on this cluster."""
+    if ON_OTU:
+        # OTU may stop a job and restart it. Append, so the log keeps both parts.
+        return [f"--gres=gpu:{resources['gpu_type']}:{resources['gpus']}", "--open-mode=append"]
+    if os.environ.get("CC_CLUSTER") == "trillium":
+        # Trillium hands out 1 GPU or a whole 4-GPU node. Cores and memory come
+        # with the GPUs (24 cores and 192 GB each), so they are not requested.
+        return ["--nodes=1", f"--gpus-per-node={resources['gpus']}"]
+    return [f"--gres=gpu:{resources['gpus']}", f"--cpus-per-task={resources['cpus']}", f"--mem={resources['mem']}"]
 
 
 # Collecting

@@ -4,11 +4,17 @@
 # for example: job.sh python -m src.evaluate --approach direct ...
 set -euo pipefail
 
-module --force purge
-module load StdEnv/2023 python/3.11.5 gcc/12.3 cuda/13.2 arrow/18.1.0
+# Some clusters do not pass the terminal's settings on to jobs, so load them here.
+source otu/env.sh
+
+# Ontario Tech's cluster has no modules. Its Python packages bring their own CUDA.
+if [[ "${M2_CLUSTER:-}" != otu ]]; then
+  module --force purge
+  module load StdEnv/2023 python/3.11.5 gcc/12.3 cuda/13.2 arrow/18.1.0
+fi
 source "${M2_VENV:-$SCRATCH/venvs/m2-align}/bin/activate"
 
-# Compute nodes have no internet. Every model must already be in the cache.
+# Alliance compute nodes have no internet. Every model must already be in the cache.
 export HF_HOME="$SCRATCH/huggingface"
 export HF_HUB_OFFLINE=1
 export TRANSFORMERS_OFFLINE=1

@@ -23,10 +23,10 @@ SEED = 42
 LEARNING_RATE = 2e-5
 EPOCHS = 3
 GRAD_CLIP = 1.0
-# Rows per GPU per batch, and batches per update. Stage 1 runs on 4 GPUs
-# (2 x 3 x 4 = 24 rows per update). Stages 2 and 3 run on 1 GPU (4 x 8 = 32).
+# Rows per GPU per batch, and rows per update over all GPUs. The number of
+# batches per update follows from these and the GPU count.
 BATCH_SIZE = {1: 2, 2: 4, 3: 4}
-GRAD_ACCUM = {1: 3, 2: 8, 3: 8}
+ROWS_PER_UPDATE = {1: 24, 2: 32, 3: 32}
 REPLAY_STAGE = 3
 REPLAY_EVERY = 3
 LOG_EVERY = 50
@@ -42,8 +42,13 @@ def main() -> None:
     parser.add_argument("--no-replay", action="store_true", help="Disable all stage-3 replay for the plain and CG50 comparison.")
     parser.add_argument("--translation-replay", action="store_true")
     parser.add_argument("--seed", type=int, default=SEED)
+    parser.add_argument("--one-epoch", action="store_true",
+                        help="Train only the next epoch, then exit. Run once per epoch to finish the stage.")
     parser.add_argument("--max-steps", type=int, default=0, help="Smoke test: stop each epoch after this many updates.")
-    train(parser.parse_args())
+    args = parser.parse_args()
+    if args.one_epoch and args.stage == REPLAY_STAGE and not args.no_replay:
+        parser.error("--one-epoch cannot resume replay: add --no-replay")
+    train(args)
 
 
 def train(args) -> None:
@@ -70,8 +75,12 @@ def train(args) -> None:
         replay = replay_batches(make_replay_loader(model, args.translation_replay, batch_size))
     optimizer = torch.optim.AdamW(model.mapping.parameters(), lr=LEARNING_RATE)
 
-    best_val, step = float("inf"), 0
-    for epoch in range(EPOCHS):
+    progress = {"epoch": 0, "step": 0, "best_val": float("inf")}
+    if args.one_epoch and os.path.exists(state_path(args.save_to)):
+        progress = load_state(state_path(args.save_to), model, optimizer, rank)
+    first_epoch, step, best_val = progress["epoch"], progress["step"], progress["best_val"]
+    last_epoch = min(first_epoch + 1, EPOCHS) if args.one_epoch else EPOCHS
+    for epoch in range(first_epoch, last_epoch):
         step = train_epoch(model, train_loader, replay, optimizer, args, rank, world_size, step)
         val_loss = validate(model, val_loader, world_size, args.max_steps)
         if rank == 0:
@@ -80,6 +89,9 @@ def train(args) -> None:
                 best_val = val_loss
                 save_checkpoint(args.save_to, model, val_loss)
                 print(f"saved best checkpoint -> {args.save_to}", flush=True)
+        if args.one_epoch:
+            progress = {"epoch": epoch + 1, "step": step, "best_val": best_val}
+            save_state(state_path(args.save_to), model, optimizer, progress, rank, world_size)
 
     if world_size > 1:
         dist.destroy_process_group()
@@ -114,16 +126,58 @@ def save_checkpoint(path: str, model: MappedVLM, val_loss: float) -> None:
     torch.save({"mapping": model.mapping.state_dict(), "val_loss": val_loss}, path)
 
 
+def state_path(save_to: str) -> str:
+    """Where --one-epoch keeps what the next epoch needs, next to the best checkpoint."""
+    return os.path.join(os.path.dirname(save_to), "training_state.pt")
+
+
+def save_state(path: str, model: MappedVLM, optimizer, progress: dict, rank: int, world_size: int) -> None:
+    """Save the latest mapping, the optimizer, the progress and every GPU's random state."""
+    random_states = [(torch.get_rng_state(), torch.cuda.get_rng_state())]
+    if world_size > 1:
+        gathered = [None] * world_size
+        dist.all_gather_object(gathered, random_states[0])
+        random_states = gathered
+    if rank != 0:
+        return
+    state = {
+        "mapping": model.mapping.state_dict(), "optimizer": optimizer.state_dict(),
+        "progress": progress, "random_states": random_states,
+    }
+    # Write to a temporary file first, so a job that stops here never leaves a broken state.
+    torch.save(state, path + ".tmp")
+    os.replace(path + ".tmp", path)
+
+
+def load_state(path: str, model: MappedVLM, optimizer, rank: int) -> dict:
+    """Restore what save_state saved. Returns the progress. The next epoch then runs as if training never stopped."""
+    state = torch.load(path, map_location="cpu")
+    model.mapping.load_state_dict(state["mapping"])
+    optimizer.load_state_dict(state["optimizer"])
+    cpu_state, gpu_state = state["random_states"][rank]
+    torch.set_rng_state(cpu_state)
+    torch.cuda.set_rng_state(gpu_state)
+    return state["progress"]
+
+
 def replay_batches(loader):
     """Replay batches without end. The loader reshuffles on every pass."""
     while True:
         yield from loader
 
 
+def batches_per_update(stage: int, world_size: int) -> int:
+    """How many batches each GPU adds up before one update, so that every GPU count trains the same way."""
+    rows_per_step = BATCH_SIZE[stage] * world_size
+    if ROWS_PER_UPDATE[stage] % rows_per_step:
+        raise ValueError(f"stage {stage}: {world_size} GPUs cannot split {ROWS_PER_UPDATE[stage]} rows per update evenly")
+    return ROWS_PER_UPDATE[stage] // rows_per_step
+
+
 def train_epoch(model, loader, replay, optimizer, args, rank, world_size, step) -> int:
     """One pass over the training rows. Returns the update count so far. Only rank 0 prints."""
     model.train()
-    accum = GRAD_ACCUM[args.stage]
+    accum = batches_per_update(args.stage, world_size)
     optimizer.zero_grad(set_to_none=True)
     for i, batch in enumerate(loader):
         loss = model(batch)

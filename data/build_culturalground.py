@@ -341,7 +341,7 @@ def main() -> None:
         if len(baseline) != 30000 or any(r.get("lang") != lang or r.get("task") != "vqa" for r in baseline):
             fail(f"{base}: expected 30,000 VQA rows in {lang}")
         raw = list(read_jsonl(download(OPEN_ENDED, country)))
-        selected = select(raw, lang, sample=20000, per_image=4, seed=13)
+        selected = select(raw, lang, sample=40000, per_image=4, seed=13)
         cultural = build_rows(selected, lang, country, images_dir, english_answers(raw))
         mixed = mix(cultural, base, 0.5, 13)
         path = out_dir / f"{lang}.jsonl"
