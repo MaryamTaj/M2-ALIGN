@@ -1,0 +1,238 @@
+% Figure 1 of the M2-Align paper: model overview and the three training stages.
+%
+% Compile on its own:   pdflatex m2align_method.tex
+%                       (cvqa_example_satay.jpg must be in the same folder)
+% Use in the paper:     \includegraphics[width=\textwidth]{m2align_method.pdf}
+%
+% The example is a real test item from CVQA (Romero et al., 2024):
+%   ID 5865939274274934803_0, subset ('Indonesian', 'Indonesia'),
+%   category "Cooking and food", question "Apa nama makanan ini?",
+%   correct option "Satay". The photo was taken by the CVQA annotators and is
+%   licensed CC BY-SA. It is cropped here. Credit CVQA in the caption.
+%
+% The picture is 16 cm wide, which is the text width of the ACL template, so
+% the fonts keep their size when the PDF is included at \textwidth.
+\documentclass[11pt,tikz,border=2pt]{standalone}
+\usepackage[T1]{fontenc}
+\usepackage{times}
+\usepackage{amsmath,amssymb}
+\usetikzlibrary{arrows.meta,calc,decorations.pathreplacing,shapes.geometric}
+
+% --- Colors -----------------------------------------------------------------
+\definecolor{vlmfill}{HTML}{DCE8F7}   % frozen backbone parts
+\definecolor{vlmline}{HTML}{4F81BD}
+\definecolor{encfill}{HTML}{E1EFDA}   % frozen multilingual encoder
+\definecolor{encline}{HTML}{6AA35B}
+\definecolor{mapfill}{HTML}{FFD79A}   % trained mapping and its outputs
+\definecolor{mapline}{HTML}{D98200}
+\definecolor{visfill}{HTML}{E0D2F3}   % visual tokens
+\definecolor{visline}{HTML}{8663C4}
+\definecolor{cgfill}{HTML}{F7C6C5}    % CulturalGround rows
+\definecolor{cgline}{HTML}{C0504D}
+\definecolor{note}{HTML}{555555}
+
+% --- Styles -----------------------------------------------------------------
+\tikzset{
+  >={Stealth[length=4.5pt,width=4pt]},
+  flow/.style={->, line width=0.6pt, draw=black!75},
+  module/.style={draw, rounded corners=2.5pt, line width=0.7pt, align=center,
+                 font=\footnotesize, minimum height=0.78cm, inner sep=2pt},
+  vlm/.style={module, fill=vlmfill, draw=vlmline},
+  enc/.style={module, fill=encfill, draw=encline},
+  map/.style={module, fill=mapfill, draw=mapline},
+  % Tokens of the input sequence. "tok size" is set per panel.
+  tok/.style={circle, draw, line width=0.5pt, inner sep=0pt, minimum size=\toksize},
+  tbos/.style={tok, fill=black!12, draw=black!55},
+  tmap/.style={tok, fill=mapfill, draw=mapline},
+  tend/.style={tok, diamond, fill=mapline!85, draw=mapline!70!black},
+  tvis/.style={tok, fill=visfill, draw=visline},
+  ttxt/.style={tok, fill=vlmfill, draw=vlmline},
+  % Icons: a snowflake marks frozen parts, a flame marks trained parts.
+  snow/.pic={
+    \foreach \a in {0,60,...,300}{
+      \draw[vlmline!80!black, line width=0.45pt, line cap=round] (0,0) -- (\a:0.115);
+      \draw[vlmline!80!black, line width=0.45pt, line cap=round] (\a:0.065) -- ++(\a+55:0.04);
+      \draw[vlmline!80!black, line width=0.45pt, line cap=round] (\a:0.065) -- ++(\a-55:0.04);
+    }},
+  flame/.pic={
+    \fill[red!75!orange]
+      (0,-0.125) .. controls (-0.15,-0.11) and (-0.11,0.02) .. (-0.035,0.135)
+      .. controls (-0.03,0.07) and (0.01,0.05) .. (0.035,0.075)
+      .. controls (0.13,-0.01) and (0.12,-0.115) .. (0,-0.125) -- cycle;
+    \fill[yellow!85!orange]
+      (0,-0.115) .. controls (-0.07,-0.105) and (-0.055,-0.04) .. (-0.005,0.02)
+      .. controls (0.05,-0.04) and (0.065,-0.105) .. (0,-0.115) -- cycle;
+  },
+}
+\newcommand{\toksize}{0.32cm}
+
+\begin{document}
+\begin{tikzpicture}[x=1cm,y=1cm]
+
+% Fix the picture to 16 cm x 7.78 cm.
+\path[use as bounding box] (0,-0.38) rectangle (16,7.4);
+
+% ============================================================================
+% (a) Model
+% ============================================================================
+\node[font=\small\bfseries] at (4.45,7.18) {(a) Model};
+
+% --- Inputs -----------------------------------------------------------------
+\node[align=center, font=\footnotesize, inner sep=1pt] (qsrc) at (2.15,0.3)
+  {Question $q$ (Indonesian)\\[-1pt]
+   {\itshape ``Apa nama makanan ini?''}\\[-1pt]
+   {\scriptsize\color{note}(``What is the name of this food?'')}};
+
+% The image of the same CVQA item.
+\node[inner sep=0pt, draw=visline, line width=0.7pt] (img) at (5.1,0.52)
+  {\includegraphics[width=1.5cm]{cvqa_example_satay.jpg}};
+\node[font=\footnotesize, inner sep=1pt] at (5.1,-0.2) {Image $I$};
+
+\node[align=center, font=\footnotesize, inner sep=1pt] (qnat) at (7.5,0.5)
+  {Question $q$\\[-1pt]{\scriptsize\itshape ``Apa nama makanan ini?''}};
+
+% --- Modules ----------------------------------------------------------------
+\node[enc, minimum width=3.0cm] (enc) at (1.75,1.62)
+  {Multilingual encoder\hspace*{0.32cm}\\[-2pt]{\scriptsize NLLB or mT5}\hspace*{0.32cm}};
+\pic at ($(enc.east)+(-0.27,0)$) {snow};
+
+\node[map, minimum width=3.0cm] (map) at (1.75,2.92)
+  {Mapping\hspace*{0.32cm}\\[-2pt]{\scriptsize two-layer MLP}\hspace*{0.32cm}};
+\pic at ($(map.east)+(-0.27,0)$) {flame};
+
+\node[vlm, minimum width=2.05cm] (vis) at (5.1,2.27)
+  {Vision tower\hspace*{0.3cm}\\[-2pt]{\scriptsize + projector}\hspace*{0.3cm}};
+\pic at ($(vis.east)+(-0.25,0)$) {snow};
+
+\node[vlm, minimum width=2.05cm] (emb) at (7.25,2.27)
+  {Token\hspace*{0.3cm}\\[-2pt]embeddings\hspace*{0.3cm}};
+\pic at ($(emb.east)+(-0.25,0)$) {snow};
+
+% --- Input embedding sequence S_vqa -------------------------------------------
+\def\ys{4.47}
+\draw[dashed, line width=0.5pt, draw=black!55, rounded corners=3pt]
+  (0.12,\ys-0.33) rectangle (8.78,\ys+0.33);
+
+\node[tbos] (a-bos) at (0.5,\ys) {};
+\foreach \i/\x in {1/1.25,2/1.75,3/2.25} \node[tmap] (a-z\i) at (\x,\ys) {};
+\node[tend] (a-e)   at (2.95,\ys) {};
+\node[ttxt] (a-sys) at (3.85,\ys) {};
+\foreach \i/\x in {1/4.6,2/5.1,3/5.6} \node[tvis] (a-v\i) at (\x,\ys) {};
+\foreach \i/\x in {1/6.75,2/7.25,3/7.75} \node[ttxt] (a-q\i) at (\x,\ys) {};
+\node[ttxt] (a-a)   at (8.4,\ys) {};
+
+% Labels under the sequence.
+\node[font=\scriptsize, inner sep=1pt] at (0.5,\ys-0.55) {$\langle\text{bos}\rangle$};
+\node[font=\scriptsize, inner sep=1pt] at (2.95,\ys-0.55) {$e$};
+\draw[decorate, decoration={brace, mirror, amplitude=3pt}, line width=0.5pt, draw=mapline!80!black]
+  (1.05,\ys-0.4) -- (2.45,\ys-0.4);
+\draw[decorate, decoration={brace, mirror, amplitude=3pt}, line width=0.5pt, draw=vlmline]
+  (3.65,\ys-0.4) -- (8.6,\ys-0.4);
+\node[font=\scriptsize, inner sep=1pt, anchor=west] at (1.83,\ys-0.83) {$Z$};
+\node[font=\scriptsize, inner sep=1pt, align=center] at (6.17,\ys-0.84)
+  {chat prompt\\[-2pt]$C(q, I)$};
+
+\node[font=\scriptsize, anchor=west, inner sep=1pt] at (0.14,\ys+0.56)
+  {input sequence $S_{\text{vqa}}$};
+
+% --- Backbone decoder and output ----------------------------------------------
+\node[vlm, minimum width=8.66cm, minimum height=0.85cm] (dec) at (4.45,5.75)
+  {Vision-language model (decoder)};
+\pic at ($(dec.east)+(-0.3,0)$) {snow};
+\node[font=\footnotesize, inner sep=2pt] (out) at (4.45,6.72) {English answer $y$:\enspace{\itshape ``Satay''}};
+
+% --- Arrows -------------------------------------------------------------------
+\draw[flow] (enc.south |- qsrc.north) -- (enc.south);
+\draw[flow] (enc.north) -- node[right, font=\scriptsize, inner sep=2pt] {$H$} (map.south);
+\draw[flow] (map.north) -- (1.75,\ys-0.5);
+\draw[flow] (img.north) -- (vis.south);
+\draw[flow] (emb.south |- qnat.north) -- (emb.south);
+\draw[flow] (vis.north) -- (5.1,\ys-0.5);
+\draw[flow] (emb.north) -- (7.25,\ys-0.5);
+\draw[flow] (4.45,\ys+0.33) -- (dec.south);
+\draw[flow] (dec.north) -- (out.south);
+
+% ============================================================================
+% Separator
+% ============================================================================
+\draw[dashed, line width=0.5pt, draw=black!45] (9.35,-0.33) -- (9.35,7.35);
+
+% ============================================================================
+% (b) Three-stage training
+% ============================================================================
+\renewcommand{\toksize}{0.215cm}
+\node[font=\small\bfseries] at (12.85,7.18) {(b) Three-stage training};
+
+% Draws one row of tokens. #1 = y, #2 = comma list of token styles.
+\newcommand{\strip}[2]{%
+  \foreach \sty [count=\k from 0] in {#2}
+    \node[\sty] at ({10.6+0.265*\k},#1) {};}
+% Arrow from a strip to its English target. #1 = y, #2 = x where the strip ends, #3 = target.
+\newcommand{\target}[3]{%
+  \draw[flow] (#2,#1) -- (14.42,#1);
+  \node[font=\scriptsize, anchor=west, inner sep=1.5pt] at (14.45,#1+0.14) {English};
+  \node[font=\scriptsize, anchor=west, inner sep=1.5pt] at (14.45,#1-0.14) {#3};}
+% Stage header. #1 = y, #2 = number, #3 = title, #4 = layout symbol.
+\newcommand{\stage}[4]{%
+  \node[circle, draw=black!70, line width=0.6pt, inner sep=0pt, minimum size=0.36cm,
+        font=\scriptsize\bfseries] (st#2) at (10.0,#1) {#2};
+  \node[font=\footnotesize, anchor=west, inner sep=1pt] at (10.3,#1)
+    {\textbf{#3}\quad{\small $#4$}};}
+
+% --- Stage 1 ------------------------------------------------------------------
+\stage{6.6}{1}{Text alignment}{S_{\text{text}}}
+\strip{6.1}{tbos,tmap,tmap,tmap,tend}
+\target{6.1}{11.9}{translation}
+\node[font=\scriptsize, text=note, anchor=west, inner sep=1pt] at (10.47,5.68)
+  {Data: translation pairs (NLLB bitext)};
+
+% --- Stage 2 ------------------------------------------------------------------
+\stage{5.02}{2}{Image--text alignment}{S_{\text{cap}}}
+\strip{4.52}{tbos,tvis,tvis,tvis,tmap,tmap,tmap,tend}
+\target{4.52}{12.7}{caption}
+\node[font=\scriptsize, text=note, anchor=west, inner sep=1pt] at (10.47,4.10)
+  {Data: image captions (WIT, CC3M)};
+
+% --- Stage 3 ------------------------------------------------------------------
+\stage{3.44}{3}{Task specialization}{S_{\text{vqa}}}
+\node[font=\scriptsize, text=note, anchor=east, inner sep=1pt] at (15.95,3.44) {(also at inference)};
+\strip{2.94}{tbos,tmap,tmap,tmap,tend,ttxt,tvis,tvis,tvis,ttxt,ttxt,ttxt,ttxt}
+\target{2.94}{14.02}{answer}
+\node[font=\scriptsize, text=note, anchor=west, inner sep=1pt] at (10.47,2.53)
+  {Data: visual questions, 30K per language};
+
+% The two versions of the stage-3 data, with the same number of rows.
+\def\bl{10.47}\def\br{15.9}\def\bm{13.185}
+\draw[line width=0.5pt, draw=vlmline, fill=vlmfill] (\bl,1.92) rectangle (\br,2.26);
+\node[font=\scriptsize, inner sep=0pt] at (\bm,2.09) {GQA only:\enspace 30K GQA};
+\draw[line width=0.5pt, draw=vlmline, fill=vlmfill] (\bl,1.44) rectangle (\bm,1.78);
+\draw[line width=0.5pt, draw=cgline, fill=cgfill] (\bm,1.44) rectangle (\br,1.78);
+\node[font=\scriptsize, inner sep=0pt] at ({(\bl+\bm)/2},1.61) {Cultural:\enspace 15K GQA};
+\node[font=\scriptsize, inner sep=0pt] at ({(\bm+\br)/2},1.61) {15K CulturalGround};
+\node[font=\scriptsize, text=note, anchor=east, inner sep=1pt] at (\br,1.23)
+  {cultural rows for six donor languages};
+
+% Each stage starts from the mapping of the previous one.
+\draw[flow] (st1.south) -- (st2.north);
+\draw[flow] (st2.south) -- (st3.north);
+
+% --- Legend -------------------------------------------------------------------
+\draw[line width=0.4pt, draw=black!35] (9.75,0.92) -- (15.95,0.92);
+\renewcommand{\toksize}{0.24cm}
+\def\la{0.62}\def\lb{0.2}
+\node[tmap] at (9.95,\la) {};
+\node[font=\scriptsize, anchor=west, inner sep=1pt] at (10.12,\la) {mapped text $Z$};
+\node[tend] at (12.2,\la) {};
+\node[font=\scriptsize, anchor=west, inner sep=1pt] at (12.37,\la) {boundary $e$};
+\node[tvis] at (14.2,\la) {};
+\node[font=\scriptsize, anchor=west, inner sep=1pt] at (14.37,\la) {visual tokens};
+
+\node[ttxt] at (9.95,\lb) {};
+\node[font=\scriptsize, anchor=west, inner sep=1pt] at (10.12,\lb) {backbone text tokens};
+\pic at (13.0,\lb) {snow};
+\node[font=\scriptsize, anchor=west, inner sep=1pt] at (13.17,\lb) {frozen};
+\pic at (14.45,\lb) {flame};
+\node[font=\scriptsize, anchor=west, inner sep=1pt] at (14.62,\lb) {trained};
+
+\end{tikzpicture}
+\end{document}
