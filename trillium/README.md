@@ -79,3 +79,10 @@ the latest weights, optimizer, random states, update count and best loss.
 Evaluation uses the best mapping across epochs. Stage 1 uses four GPUs.
 The two CVQA protocols and xGQA depend on successful training. The optional
 CVQA translate-then-test job uses cached translations when panels match.
+
+For imported Stage 1 runs whose Stage 2 failed before writing a checkpoint,
+use `bash trillium/start_training.sh --retry-s2 SEED:FAILED_JOB` with one
+or more pairs. Add `--dry-run` first to inspect the new chains. The launcher
+checks Slurm accounting and the queue, preserves the old job ledger and
+skips unrelated seeds and translation. The shared env.sh disables optional
+Hub kernels before Python starts, including jobs still waiting in Slurm.

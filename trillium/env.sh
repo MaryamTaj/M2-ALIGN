@@ -8,6 +8,9 @@ export XDG_CACHE_HOME="$M2_BASE/.cache/m2" UV_CACHE_DIR="$M2_BASE/.cache/uv"
 export TORCH_HOME="$XDG_CACHE_HOME/torch" TRITON_CACHE_DIR="$XDG_CACHE_HOME/triton"
 export MODELSCOPE_CACHE="$M2_BASE/modelscope" PIP_CACHE_DIR="$XDG_CACHE_HOME/pip"
 export PYTHONDONTWRITEBYTECODE=1
+# Batch jobs source this file at runtime, including already queued stages.
+# Transformers can request an uncached activation kernel on model.train().
+export USE_HUB_KERNELS=0
 unset TRANSFORMERS_CACHE
 # Override module names together on submission and setup if needed.
 if [[ -n "${M2_MODULES-StdEnv/2023 python/3.11 cuda}" ]]; then

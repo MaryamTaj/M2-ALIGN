@@ -114,3 +114,32 @@ class MoveTest(unittest.TestCase):
         for item in ("pytorch_model.bin", "model.safetensors", "model-00001-of-00005.safetensors",
                      "config.json", "spiece.model"):
             self.assertFalse(any(fnmatch(item, p) for p in patterns))
+
+    def test_retry_failed_stage2_only(self):
+        from trillium import train_seeds as ts
+        import contextlib
+        import os
+        with tempfile.TemporaryDirectory() as tmp, patch.object(ts, "ROOT", Path(tmp)), \
+                patch.object(ts.launch, "RUNS_DIR", tmp), patch.dict(os.environ, USER="test"), \
+                patch("sys.argv", ["train_seeds", "--retry-s2", "42:101", "13:201"]), \
+                contextlib.redirect_stdout(io.StringIO()):
+            root = Path(tmp)
+            (root / "training.json").write_text(json.dumps({42: [1, "1"], 13: [1, "2"], 7: [0, None]}))
+            for seed, job in [(42, 101), (13, 201)]:
+                folder = root / "runs" / pack.run_name(seed)
+                (folder / "stage1").mkdir(parents=True)
+                (folder / "stage1/mapping.pt").write_bytes(b"test")
+                (folder / "trillium.tsv").write_text(f"s2 {job}\ns3e1 {job+1}\n")
+            with patch("subprocess.check_output", side_effect=["FAILED", "102\n"]):
+                with self.assertRaises(SystemExit):
+                    ts.main()
+            results = ["FAILED", "300\n", *map(str, range(401, 408)),
+                       "FAILED", "300\n", *map(str, range(501, 508))]
+            with patch("subprocess.check_output", side_effect=results) as commands:
+                ts.main()
+                ts.main()
+            jobs = [c.args[0] for c in commands.call_args_list if c.args[0][0] == "sbatch"]
+            self.assertEqual(len(jobs), 14)
+            self.assertIn("--dependency=afterok:401", jobs[1])
+            self.assertIn("--dependency=afterok:501", jobs[8])
+            self.assertEqual(len(list(root.glob("runs/*/trillium.failed-*.tsv"))), 2)
