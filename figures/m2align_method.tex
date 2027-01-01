@@ -1,0 +1,188 @@
+% Figure 1 of the M2-Align paper: model overview and the two training stages.
+%
+% Compile on its own:   pdflatex m2align_method.tex
+%                       (cvqa_example_satay.jpg must be in the same folder)
+% Use in the paper:     \includegraphics[width=\textwidth]{m2align_method.pdf}
+%
+% The example is a real test item from CVQA (Romero et al., 2024):
+%   ID 5865939274274934803_0, subset ('Indonesian', 'Indonesia'),
+%   category "Cooking and food", question "Apa nama makanan ini?",
+%   correct option "Satay". The photo was taken by the CVQA annotators and is
+%   licensed CC BY-SA. It is cropped here. Credit CVQA in the caption.
+%
+% The picture is 16 cm wide, which is the text width of the ACL template, so
+% the fonts keep their size when the PDF is included at \textwidth.
+\documentclass[11pt,tikz,border=2pt]{standalone}
+\usepackage[T1]{fontenc}
+\usepackage{times}
+\usepackage{amsmath,amssymb}
+\usetikzlibrary{arrows.meta,calc,decorations.pathreplacing}
+
+% --- Colors -----------------------------------------------------------------
+\definecolor{vlmfill}{HTML}{DCE8F7}   % frozen backbone parts
+\definecolor{vlmline}{HTML}{4F81BD}
+\definecolor{encfill}{HTML}{E1EFDA}   % frozen multilingual encoder
+\definecolor{encline}{HTML}{6AA35B}
+\definecolor{mapfill}{HTML}{FFD79A}   % trained mapping and its outputs
+\definecolor{mapline}{HTML}{D98200}
+\definecolor{cgfill}{HTML}{F7C6C5}    % CulturalGround rows
+\definecolor{cgline}{HTML}{C0504D}
+\definecolor{note}{HTML}{555555}
+
+% --- Styles -----------------------------------------------------------------
+\tikzset{
+  >={Stealth[length=4.5pt,width=4pt]},
+  flow/.style={->, line width=0.6pt, draw=black!75},
+  module/.style={draw, rounded corners=2.5pt, line width=0.7pt, align=center,
+                 font=\footnotesize, minimum height=0.78cm, inner sep=2pt},
+  vlm/.style={module, fill=vlmfill, draw=vlmline},
+  enc/.style={module, fill=encfill, draw=encline},
+  map/.style={module, fill=mapfill, draw=mapline},
+  % Tokens of the input sequence. "tok size" is set per panel.
+  tok/.style={circle, draw, line width=0.5pt, inner sep=0pt, minimum size=\toksize},
+  tbos/.style={tok, fill=black!12, draw=black!55},
+  tmap/.style={tok, fill=mapfill, draw=mapline},
+  tend/.style={tok, fill=mapline!85, draw=mapline!70!black},
+  % Visual tokens: the same blue as the text tokens, with a second ring around them.
+  tvis/.style={tok, fill=vlmfill, draw=vlmline, double=white, double distance=0.8pt,
+               minimum size=\toksize-0.04cm},
+  ttxt/.style={tok, fill=vlmfill, draw=vlmline},
+}
+\newcommand{\toksize}{0.32cm}
+
+\begin{document}
+\begin{tikzpicture}[x=1cm,y=1cm]
+
+% Fix the picture to 16 cm x 7.78 cm.
+\path[use as bounding box] (0,-0.38) rectangle (16,7.4);
+
+% ============================================================================
+% (a) Model
+% ============================================================================
+\node[font=\small\bfseries] at (4.82,7.18) {(a) Model Structure};
+
+% --- Inputs -----------------------------------------------------------------
+\node[align=center, font=\footnotesize, inner sep=1pt] (qsrc) at (2.27,0.3)
+  {Query $q$\\[-1pt]
+   {\scriptsize\itshape ``Apa nama makanan ini?''}\\[-1pt]
+   {\scriptsize\color{note}(``What is the name of this food?'')}};
+
+% The image of the same CVQA item.
+\node[inner sep=0pt, draw=vlmline, line width=0.7pt] (img) at (5.12,0.52)
+  {\includegraphics[width=1.1cm]{cvqa_example_satay.jpg}};
+\node[font=\footnotesize, inner sep=1pt] at (5.12,-0.12) {Image $I$};
+
+\node[align=center, font=\footnotesize, inner sep=1pt] (qnat) at (7.685,0.5)
+  {Query $q$\\[-1pt]{\scriptsize\itshape ``Apa nama makanan ini?''}};
+
+% --- Modules ----------------------------------------------------------------
+\node[enc, minimum width=3.0cm] (enc) at (2.27,1.62)
+  {Multilingual Encoder};
+
+\node[map, minimum width=3.0cm] (map) at (2.27,2.92)
+  {Mapping Layer};
+
+\node[vlm, minimum width=2.4cm] (vis) at (5.12,2.27)
+  {Vision\\[-2pt]Embedding Layer};
+
+\node[vlm, minimum width=2.4cm] (emb) at (7.685,2.27)
+  {LLM\\[-2pt]Embedding Layer};
+
+% --- Input embedding sequence S_vqa -------------------------------------------
+\def\ys{4.47}
+\draw[dashed, line width=0.5pt, draw=black!55, rounded corners=3pt]
+  (0.77,\ys-0.33) rectangle (8.87,\ys+0.33);
+
+% Fourteen tokens, 0.57 cm apart. Each group is centered over the layer that makes it.
+\foreach \sty [count=\k from 0] in
+  {tbos,tmap,tmap,tmap,tend,tvis,tvis,tvis,tvis,tvis,ttxt,ttxt,ttxt,ttxt}
+  \node[\sty] at ({1.13+0.57*\k},\ys) {};
+
+% Labels under the sequence.
+\node[font=\scriptsize, inner sep=1pt] at (1.13,\ys-0.55) {$\langle\text{bos}\rangle$};
+\node[font=\scriptsize, inner sep=1pt] at (3.41,\ys-0.55) {$\langle\text{sep}\rangle$};
+\draw[decorate, decoration={brace, mirror, amplitude=3pt}, line width=0.5pt, draw=mapline!80!black]
+  (1.5,\ys-0.4) -- (3.04,\ys-0.4);
+\draw[decorate, decoration={brace, mirror, amplitude=3pt}, line width=0.5pt, draw=vlmline]
+  (3.78,\ys-0.4) -- (8.74,\ys-0.4);
+\node[font=\scriptsize, inner sep=1pt, anchor=west] at (2.35,\ys-0.83) {$\hat{X}$};
+\node[font=\scriptsize, inner sep=1pt] at (6.26,\ys-0.72) {$E(I, q)$};
+
+% --- Backbone decoder and output ----------------------------------------------
+\node[vlm, minimum width=8.1cm, minimum height=0.85cm] (dec) at (4.82,5.75)
+  {Vision-language Model (VLM)};
+\node[font=\footnotesize, inner sep=2pt] (out) at (4.82,6.72) {Target output $y$:\enspace{\itshape ``Satay''}};
+
+% --- Arrows -------------------------------------------------------------------
+\draw[flow] (enc.south |- qsrc.north) -- (enc.south);
+\draw[flow] (enc.north) -- node[right, font=\scriptsize, inner sep=2pt] {$X$} (map.south);
+\draw[flow] (map.north) -- (2.27,\ys-0.5);
+\draw[flow] (img.north) -- (vis.south);
+\draw[flow] (emb.south |- qnat.north) -- (emb.south);
+\draw[flow] (vis.north) -- (5.12,\ys-0.5);
+\draw[flow] (emb.north) -- (7.685,\ys-0.5);
+\draw[flow] (4.82,\ys+0.33) -- (dec.south);
+\draw[flow] (dec.north) -- (out.south);
+
+% ============================================================================
+% Separator
+% ============================================================================
+\draw[dashed, line width=0.5pt, draw=black!45] (9.35,-0.33) -- (9.35,7.35);
+
+% ============================================================================
+% (b) Two-stage training
+% ============================================================================
+\renewcommand{\toksize}{0.25cm}
+\node[font=\small\bfseries] at (12.85,7.18) {(b) Two-stage Training};
+
+% Left edge, right edge, and where the cultural share starts (75% of the width).
+\def\bl{10.3}\def\br{15.92}\def\bc{14.515}
+\tikzset{
+  tlabel/.style={font=\fontsize{7}{7.5}\selectfont, inner sep=1pt, align=center},
+  seqbox/.style={dashed, line width=0.5pt, draw=black!55, rounded corners=3pt},
+  databar/.style={line width=0.6pt},
+}
+% x position of token number #1, counted from 0.
+\newcommand{\tokx}[1]{10.58+0.38*(#1)}
+% Draws one row of tokens. #1 = y, #2 = number of the first token, #3 = comma list of token styles.
+\newcommand{\strip}[3]{%
+  \foreach \sty [count=\k from #2] in {#3} \node[\sty] at ({\tokx{\k}},#1) {};}
+% Stage header and token box. #1 = number, #2 = title, #3 = goal, #4 = y of the title.
+% Each stage is drawn in its own scope, with y = 0 at the top of the token box.
+\newcommand{\stage}[4]{%
+  \node[circle, draw=black!70, line width=0.6pt, inner sep=0pt, minimum size=0.36cm,
+        font=\scriptsize\bfseries] at (10.0,#4) {#1};
+  \node[font=\footnotesize\bfseries, anchor=west, inner sep=1pt] at (\bl,#4) {#2};
+  \node[font=\scriptsize, text=note, anchor=north west, inner sep=1pt, align=left] at (\bl,#4-0.2) {#3};
+  \draw[seqbox] (\bl,-1.3) rectangle (\br,0);}
+
+% --- Stage 1 ------------------------------------------------------------------
+\begin{scope}[yshift=5.82cm]
+  \stage{1}{Cross-modal Grounding}
+    {Relate multilingual text to images}{0.75}
+  \strip{-0.44}{2}{tbos,tvis,tvis,tvis,tvis,tvis,tmap,tmap,tmap,tend}
+  \node[tlabel, anchor=north] at ({\tokx{5}},-0.7) {Visual tokens};
+  \node[tlabel, anchor=north] at ({\tokx{9}},-0.7) {Mapped text};
+  \draw[databar, draw=encline, fill=encfill] (\bl,-2.35) rectangle (\br,-1.6);
+  \node[font=\scriptsize, inner sep=0pt] at ({(\bl+\br)/2},-1.975) {Image-captioning};
+\end{scope}
+
+% --- Stage 2 ------------------------------------------------------------------
+\begin{scope}[yshift=2.09cm]
+  \stage{2}{Augmentation}
+    {Pair multilingual ability with VLM reasoning}{0.75}
+  \draw[densely dashed, line width=0.6pt, draw=vlmline, fill=vlmfill!45, rounded corners=2pt]
+    (14.2,-1.2) rectangle (15.8,-0.1);
+  \strip{-0.44}{0}{tbos,tmap,tmap,tmap,tend,tvis,tvis,tvis,tvis,tvis,ttxt,ttxt,ttxt,ttxt}
+  \node[tlabel, anchor=north] at ({\tokx{2}},-0.7) {Mapped text};
+  \node[tlabel, anchor=north] at ({\tokx{7}},-0.7) {Visual tokens};
+  \node[tlabel, anchor=north, text=vlmline!80!black] at (15.0,-0.7) {Original query};
+  % Share of all stage-2 rows, English included: 90K cultural rows out of 360K.
+  \draw[databar, draw=vlmline, fill=vlmfill] (\bl,-2.35) rectangle (\bc,-1.6);
+  \draw[databar, draw=cgline, fill=cgfill] (\bc,-2.35) rectangle (\br,-1.6);
+  \node[font=\scriptsize, inner sep=0pt, align=center] at ({(\bl+\bc)/2},-1.975) {General VQA\\[-2pt]75\%};
+  \node[font=\scriptsize, inner sep=0pt, align=center] at ({(\bc+\br)/2},-1.975) {Cultural\\[-2pt]25\%};
+\end{scope}
+
+\end{tikzpicture}
+\end{document}
